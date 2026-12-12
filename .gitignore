@@ -31,6 +31,7 @@ benchmarks/summary_haystack/test_plans/
 benchmarks/**/*_loop_runner.py
 analysis/
 results/
+experimental_results/
 
 PHYSICAL_PIPELINE_DESIGN.md
 /README.md
