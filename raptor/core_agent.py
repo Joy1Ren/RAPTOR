@@ -42,8 +42,11 @@ from raptor.prompts import (
     _lower_variance_text,
     _per_op_info_text,
     _quality_metric_section,
+    image_describe_system,
 )
 from raptor.exploration_checker_agent import ExplorationCheckerAgent
+from raptor.oracle import OracleLabel
+from raptor.sampling import DataSampler
 from raptor.tools import (
     ExecutePlanTool,
     ExploreImagesTool,
@@ -54,6 +57,9 @@ from raptor.tools import (
     Tool,
     WritePlanTool,
 )
+
+# Cheap vision model `explore_images` pictures are described with.
+IMAGE_DESCRIBER_MODEL = "google/gemini-2.5-flash-lite"
 
 
 @dataclass
@@ -268,7 +274,7 @@ class RAPTOR:
         cost_aware_opt: bool = False,
         lower_variance: bool = False,
         executions_per_plan: int = 3,
-        image_describer_model: str = "google/gemini-2.5-flash-lite",
+        image_describer_model: str = IMAGE_DESCRIBER_MODEL,
     ) -> None:
         self.llm = llm
         self.image_describer_model = image_describer_model
@@ -520,7 +526,8 @@ class RAPTOR:
                     # the keyword it has no use for (see CUAD's QualityEvaluator.__init__).
                     scale_factor=query_info.get("scale_factor"),
                     subset_path=query_info["subset_path"],
-                    ground_truth_path=query_info["gt_path"],
+                    # The search scores against the oracle's labels when there are some.
+                    ground_truth_path=query_info.get("subset_gt_path") or query_info["gt_path"],
                 )
             except Exception as e:
                 raise RuntimeError(
@@ -681,7 +688,8 @@ class RAPTOR:
                     "RAPTOR, or use an RoutedClient main llm exposing `.model`."
                 )
             checker = ExplorationCheckerAgent(
-                RoutedClient(checker_model, reasoning_effort=self.checker_reasoning_effort),
+                RoutedClient(checker_model, reasoning_effort=self.checker_reasoning_effort,
+                             reasoning_summary=True),
                 plans=plans,
                 plan_results=plan_results,
                 task=task,
@@ -912,15 +920,30 @@ class RAPTOR:
         op_results: ResultsStore,
         *,
         query_info: dict | None = None,
+        subset_path: str | pathlib.Path | None = None,
+        sampler: DataSampler | None = None,
+        oracle: OracleLabel | None = None,
     ) -> Any:
         """Search for the best plan and return the JSON final answer.
+
+        The optimization subset plans execute on comes from `subset_path`, an existing subset
+        CSV, or is built before the search by `sampler`. Pass one or neither, not both. With
+        neither, a `DataSampler` with default settings builds it under
+        `{results_prefix}/sampling/`.
+
+        With `oracle`, the search scores plans against the oracle's labels for the subset instead of
+        `gt_path`; the final full-dataset evaluation still uses `gt_path`.
 
         `query_info` carries everything benchmark-specific the run needs; run_opt.py assembles it.
         The keys read here:
             use_case, query_id, scale_factor  identify the query
             runcount                          which repeat of it this is; keys every artifact
             eval_metric                       e.g. "f1-score"; explains the metric in the briefing
-            data_dir, dataset_path, subset_path, gt_path, id_col, image_subdir
+            data_dir, dataset_path, gt_path, id_col, image_subdir
+            subset_gt_path                    ground truth the search scores against, when not
+                                              gt_path (set from `oracle`, or by the caller)
+            modalities                        e.g. ["text", "image"]; what a sampler scores
+                                              (default ["text"])
             quality_evaluator_cls             the benchmark's QualityEvaluator subclass
             run_final_eval                    execute the chosen plan on the FULL dataset at the
                                               end (default True); False = search only
@@ -934,6 +957,12 @@ class RAPTOR:
         half-run left in results/ next to real ones is worse than no record at all.
         """
         query_info = query_info if query_info is not None else {}
+        query_info = {
+            **query_info,
+            "subset_path": str(self._resolve_subset(task, query_info, subset_path, sampler)),
+        }
+        if oracle is not None:
+            query_info["subset_gt_path"] = str(self._oracle_ground_truth(oracle, query_info))
         try:
             return self._run_search(
                 task, plans, plan_results, op_results, query_info=query_info
@@ -942,6 +971,63 @@ class RAPTOR:
             run_log.log_error("fatal", f"{type(exc).__name__}: {exc}", exc=exc)
             self._save_unfinished_run(exc, plans, plan_results, query_info)
             raise
+
+    def _resolve_subset(
+        self, task: str, query_info: dict, subset_path: str | pathlib.Path | None,
+        sampler: DataSampler | None,
+    ) -> pathlib.Path:
+        """The optimization subset the search runs on: `subset_path` as given, or the one
+        `sampler` (default settings when None) builds now from the query's dataset."""
+        if subset_path is not None and sampler is not None:
+            raise ValueError("RAPTOR.run takes subset_path or sampler, not both")
+        if subset_path is not None:
+            if not pathlib.Path(subset_path).exists():
+                raise FileNotFoundError(f"No optimization subset at {subset_path}")
+            return pathlib.Path(subset_path)
+
+        import pandas as pd
+
+        sampler = sampler or DataSampler()
+        id_col = query_info.get("id_col", "idx")
+        modalities = query_info.get("modalities", ["text"])
+        image_dir = os.path.join(query_info["data_dir"], query_info.get("image_subdir", "images"))
+        return sampler.sample(
+            query_id=query_info["query_id"],
+            use_case=query_info["use_case"],
+            query_text=task,
+            # Ids read as str so they never round-trip through float.
+            df=pd.read_csv(query_info["dataset_path"], dtype={id_col: str}),
+            id_col=id_col,
+            image_dir=image_dir if "image" in modalities else None,
+            # An image-only query's table carries no scorable text, so BM25 and the keyphrase
+            # matcher have nothing to read and the dense score rides on the image alone.
+            text_cols=None if "text" in modalities else [],
+            out_dir=self.results_prefix / "sampling",
+        ).subset_path
+
+    def _oracle_ground_truth(self, oracle: OracleLabel, query_info: dict) -> pathlib.Path:
+        """The subset's ground truth from `oracle`, labeling any items it has not seen."""
+        import pandas as pd
+
+        id_col = query_info.get("id_col", "idx")
+        image_dir = os.path.join(query_info["data_dir"], query_info.get("image_subdir", "images"))
+        qid = str(query_info["query_id"])
+        prompt_fill = {}
+        query = oracle.spec.queries.get(qid)
+        if query is not None and query.aggregate and query_info.get("quality_evaluator_cls"):
+            # An aggregate query's placeholders take the values the plans' prompts get.
+            evaluator = query_info["quality_evaluator_cls"](
+                query_id=query_info["query_id"], use_case=query_info["use_case"],
+                scale_factor=query_info.get("scale_factor"), subset_path=query_info["subset_path"])
+            prompt_fill[qid] = evaluator.prompt_fill_values(query_info["subset_path"])
+        run = oracle.label(
+            {qid: query_info["subset_path"]},
+            pd.read_csv(query_info["dataset_path"], dtype={id_col: str}),
+            id_col=id_col,
+            image_dir=image_dir if "image" in query_info.get("modalities", ["text"]) else None,
+            prompt_fill=prompt_fill,
+        )
+        return run.ground_truth[qid]
 
     def _save_unfinished_run(
         self, exc: Exception, plans: dict, plan_results: ResultsStore, query_info: dict
@@ -1209,12 +1295,7 @@ class RAPTOR:
         Uses a dedicated cheap vision model (`_image_describer`, `image_describer_model`) so image
         exploration stays inexpensive regardless of the main-agent model. The description is shown in
         THIS step's observation and persisted in the trajectory; the pixels themselves are not
-        forwarded to the main agent. Cost is billed to agent_cost_usd, matching normal LLM steps.
-
-        The describer's system prompt is `sampling.prompts.image_describe_system` — the same one the
-        data sampler describes images with, so an image reads the same way to both."""
-        from raptor.sampling.prompts import image_describe_system
-
+        forwarded to the main agent. Cost is billed to agent_cost_usd, matching normal LLM steps."""
         content: list[dict] = [{
             "type": "text",
             "text": f"Describe each of these {len(images)} image(s), one short line each, prefixed with its id:",
@@ -1369,6 +1450,7 @@ class RAPTOR:
             query_id=query_id, runcount=runcount, scale_factor=scale_factor,
             runs=runs, n_runs=n_runs, metric_type=metric_type,
             plan_codes=plan_codes, plan_results=plan_results,
+            ground_truth_mode="oracle_subset_ground_truth" if query_info.get("subset_gt_path") else "ground_truth",
         )
 
     def _full_dataset_runs(
@@ -1510,6 +1592,7 @@ class RAPTOR:
         metric_type: str,
         plan_codes: dict | None,
         plan_results: "ResultsStore | None",
+        ground_truth_mode: str,
     ) -> None:
         """Append this run's entry to metrics/final_eval.json: the agent-search-level fields once,
         then whatever full-dataset runs were performed nested under run1/run2/… (none when the
@@ -1535,6 +1618,8 @@ class RAPTOR:
             # CUAD does not) -- recording a placeholder would make it look like a real dimension.
             **({"scale_factor": scale_factor} if scale_factor is not None else {}),
             "metric_type": metric_type,
+            # What the search scored plans against; the full-dataset runs always use ground truth.
+            "ground_truth_mode": ground_truth_mode,
             # Model settings and spend, grouped by the actor that spent it.
             **self._run_config(),
             # Executing candidate plans on the subset: the work the search was measuring,

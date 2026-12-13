@@ -1,0 +1,6 @@
+insight_id,insight,doc_idxs
+6_1,"Doctors recommend a complete blood count (CBC) and thyroid-function tests to investigate symptoms such as chest pain, dizziness, nausea, headaches, and breathing difficulties, and patients agree to the tests.","[""63"", ""7"", ""91"", ""24"", ""53""]"
+6_2,"When patients ask about lab-test costs, doctors estimate $150–$200 and advise checking exact charges or insurance coverage with billing, an insurer, or the test provider.","[""90"", ""39"", ""7"", ""32"", ""51"", ""98"", ""82""]"
+6_3,Doctors say lab results generally take 3–5 business days to return and plan to review them before deciding on next steps.,"[""19"", ""91"", ""53"", ""34"", ""73""]"
+6_4,"Doctors explain that elevated inflammatory markers on blood tests may contribute to patients’ symptoms, but further investigation is needed to identify the cause.","[""80"", ""32"", ""71"", ""38"", ""59"", ""91"", ""6""]"
+6_5,"Doctors flag increased cholesterol in blood-test results for monitoring or further investigation, sometimes explaining its implications for heart health.","[""90"", ""39"", ""19"", ""85"", ""6""]"

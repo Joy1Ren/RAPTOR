@@ -1,0 +1,181 @@
+# What the oracle (raptor/oracle) is asked for each query: benchmark.yaml's task_prompts without the
+# example insight, the input-row line and the output instructions; keep them in sync by hand.
+# insight_guidelines describe what a good insight is in general and must not hint at any answer.
+# [N_insights] is filled per subset, as in the plans' prompts.
+name: Summary of a Haystack
+
+use_cases:
+  news1:
+    record_noun: news article
+    insight_guidelines: |-
+      - One specific point about the topic that several articles make, built on a concrete fact, figure, decision, condition or outcome.
+      - Specific, not broad: only some of the articles that discuss the topic should support it. A statement nearly every article would support, such as a restatement of the topic, is too broad.
+      - Single: one complete idea per insight: a point together with the reason, effect, purpose or significance the articles give for it. A list of items the articles present together as one point is one idea. Do not join ideas that could each stand as their own insight.
+      - On this topic: not the broader subject, and not other topics the same articles also discuss.
+      - Recurring: made by more than one article. A detail only one article mentions is not an insight.
+      - Distinct: no two insights make the same main point. Two insights may share a detail, such as a figure or a name, when their main points differ.
+      - One sentence, keeping the concrete details (numbers, names, conditions) and the stated reason, effect or significance that the articles agree on. Add nothing they do not state.
+    queries:
+      "1":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given news articles about the main subject "Comprehensive Analysis of Dodge V8 Muscle Cars: Evolution, Performance, and Future Trends."
+
+            In some of the conversation the following topic is discussed: "Fuel types and their impact on performance".
+            Your objective is to summarize the [N_insights] main insights from the conversations regarding that topic.
+      "2":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given news articles about the main subject "Comprehensive Analysis of Dodge V8 Muscle Cars: Evolution, Performance, and Future Trends."
+
+            In some of the conversation the following topic is discussed: "Vehicle performance metrics and comparisons".
+            Your objective is to summarize the [N_insights] main insights from the conversations regarding that topic.
+      "3":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given news articles about the main subject "Comprehensive Analysis of Dodge V8 Muscle Cars: Evolution, Performance, and Future Trends."
+
+            In some of the conversation the following topic is discussed: "Historical significance and context of the Dodge V8 muscle cars".
+            Your objective is to summarize the [N_insights] main insights from the conversations regarding that topic.
+      "4":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given news articles about the main subject "Comprehensive Analysis of Dodge V8 Muscle Cars: Evolution, Performance, and Future Trends."
+
+            In some of the conversation the following topic is discussed: "Optional features and customization available for the vehicle".
+            Your objective is to summarize the [N_insights] main insights from the conversations regarding that topic.
+      "5":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given news articles about the main subject "Comprehensive Analysis of Dodge V8 Muscle Cars: Evolution, Performance, and Future Trends."
+
+            In some of the conversation the following topic is discussed: "Compliance with NHRA regulations and associated requirements".
+            Your objective is to summarize the [N_insights] main insights from the conversations regarding that topic.
+      "6":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given news articles about the main subject "Comprehensive Analysis of Dodge V8 Muscle Cars: Evolution, Performance, and Future Trends."
+
+            In some of the conversation the following topic is discussed: "Production limits and manufacturing timelines".
+            Your objective is to summarize the [N_insights] main insights from the conversations regarding that topic.
+      "7":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given news articles about the main subject "Comprehensive Analysis of Dodge V8 Muscle Cars: Evolution, Performance, and Future Trends."
+
+            In some of the conversation the following topic is discussed: "Branding strategies and marketing themes for the Demon 170".
+            Your objective is to summarize the [N_insights] main insights from the conversations regarding that topic.
+      "8":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given news articles about the main subject "Comprehensive Analysis of Dodge V8 Muscle Cars: Evolution, Performance, and Future Trends."
+
+            In some of the conversation the following topic is discussed: "Plans for future electric models and transition from V8 engines".
+            Your objective is to summarize the [N_insights] main insights from the conversations regarding that topic.
+      "9":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given news articles about the main subject "Comprehensive Analysis of Dodge V8 Muscle Cars: Evolution, Performance, and Future Trends."
+
+            In some of the conversation the following topic is discussed: "Detailed changes and improvements in engine design".
+            Your objective is to summarize the [N_insights] main insights from the conversations regarding that topic.
+  conv1:
+    record_noun: conversation
+    insight_guidelines: |-
+      - One specific point about the topic that several conversations make, built on a specific exchange: what one participant raises or does and how the other responds, with its concrete detail.
+      - Specific, not broad: only some of the conversations that discuss the topic should support it. A statement nearly every conversation would support, such as a restatement of the topic, is too broad.
+      - Single: one complete idea per insight: a point together with the reason, effect, purpose or significance the conversations give for it. A list of items the conversations present together as one point is one idea. Do not join ideas that could each stand as their own insight.
+      - On this topic: not the broader scenario, and not other topics the same conversations also discuss.
+      - Recurring: made by more than one conversation. A detail only one conversation mentions is not an insight. Conversations involve different participants, so a point recurs even when names and minor details differ.
+      - Distinct: no two insights make the same main point. Two insights may share a detail, such as a figure or a name, when their main points differ.
+      - One sentence, keeping the concrete details (numbers, names, conditions) and the stated reason, effect or significance that the conversations agree on. Add nothing they do not state.
+    queries:
+      "1":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given conversations within the following scenario: "A 25-minute meeting between a doctor and a patient discussing the patient's recent health concerns and treatment options.".
+            The conversations involve the following participants: doctor, patient. In each conversation, the participants might be different, with different names, but all the conversations fall into the same scenario.
+
+            Your objective is to produce a summary of all the document with [N_insights] bullet points covering the main insights regarding the following query: Are recent symptoms being discussed?.
+      "2":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given conversations within the following scenario: "A 25-minute meeting between a doctor and a patient discussing the patient's recent health concerns and treatment options.".
+            The conversations involve the following participants: doctor, patient. In each conversation, the participants might be different, with different names, but all the conversations fall into the same scenario.
+
+            Your objective is to produce a summary of all the document with [N_insights] bullet points covering the main insights regarding the following query: Are treatment options being discussed?.
+      "3":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given conversations within the following scenario: "A 25-minute meeting between a doctor and a patient discussing the patient's recent health concerns and treatment options.".
+            The conversations involve the following participants: doctor, patient. In each conversation, the participants might be different, with different names, but all the conversations fall into the same scenario.
+
+            Your objective is to produce a summary of all the document with [N_insights] bullet points covering the main insights regarding the following query: Are medication changes being reviewed?.
+      "4":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given conversations within the following scenario: "A 25-minute meeting between a doctor and a patient discussing the patient's recent health concerns and treatment options.".
+            The conversations involve the following participants: doctor, patient. In each conversation, the participants might be different, with different names, but all the conversations fall into the same scenario.
+
+            Your objective is to produce a summary of all the document with [N_insights] bullet points covering the main insights regarding the following query: Was the diagnosis explanation given?.
+      "5":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given conversations within the following scenario: "A 25-minute meeting between a doctor and a patient discussing the patient's recent health concerns and treatment options.".
+            The conversations involve the following participants: doctor, patient. In each conversation, the participants might be different, with different names, but all the conversations fall into the same scenario.
+
+            Your objective is to produce a summary of all the document with [N_insights] bullet points covering the main insights regarding the following query: Were lifestyle changes recommended?.
+      "6":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given conversations within the following scenario: "A 25-minute meeting between a doctor and a patient discussing the patient's recent health concerns and treatment options.".
+            The conversations involve the following participants: doctor, patient. In each conversation, the participants might be different, with different names, but all the conversations fall into the same scenario.
+
+            Your objective is to produce a summary of all the document with [N_insights] bullet points covering the main insights regarding the following query: Are they discussing lab tests?.
+      "7":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given conversations within the following scenario: "A 25-minute meeting between a doctor and a patient discussing the patient's recent health concerns and treatment options.".
+            The conversations involve the following participants: doctor, patient. In each conversation, the participants might be different, with different names, but all the conversations fall into the same scenario.
+
+            Your objective is to produce a summary of all the document with [N_insights] bullet points covering the main insights regarding the following query: Was a referral to a specialist discussed?.
+      "8":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given conversations within the following scenario: "A 25-minute meeting between a doctor and a patient discussing the patient's recent health concerns and treatment options.".
+            The conversations involve the following participants: doctor, patient. In each conversation, the participants might be different, with different names, but all the conversations fall into the same scenario.
+
+            Your objective is to produce a summary of all the document with [N_insights] bullet points covering the main insights regarding the following query: Did they discuss managing symptoms daily?.
+      "9":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given conversations within the following scenario: "A 25-minute meeting between a doctor and a patient discussing the patient's recent health concerns and treatment options.".
+            The conversations involve the following participants: doctor, patient. In each conversation, the participants might be different, with different names, but all the conversations fall into the same scenario.
+
+            Your objective is to produce a summary of all the document with [N_insights] bullet points covering the main insights regarding the following query: Are home health monitoring tips discussed?.
+      "10":
+        aggregate:
+          n_insights: "[N_insights]"
+          query: |-
+            You are given conversations within the following scenario: "A 25-minute meeting between a doctor and a patient discussing the patient's recent health concerns and treatment options.".
+            The conversations involve the following participants: doctor, patient. In each conversation, the participants might be different, with different names, but all the conversations fall into the same scenario.
+
+            Your objective is to produce a summary of all the document with [N_insights] bullet points covering the main insights regarding the following query: Is physical health impacting mental well-being?.

@@ -1,0 +1,11 @@
+insight_id,insight,doc_idxs
+1_1,"The Demon 170 runs on either gasoline or E85, giving drivers a choice of fuel rather than requiring E85 for every drive.","[""27"", ""47"", ""7"", ""62"", ""46"", ""72"", ""16"", ""44"", ""64"", ""48"", ""9"", ""36"", ""56"", ""98"", ""89"", ""38"", ""91""]"
+1_2,"On premium gasoline, the Demon 170 produces 900 horsepower and 810 lb-ft of torque, rising to 1,025 horsepower and 945 lb-ft on E85.","[""47"", ""62"", ""9"", ""36"", ""98"", ""91""]"
+1_3,"E85’s high octane rating improves knock resistance and permits higher-compression operation, contributing to the Demon 170’s 1,025-horsepower output.","[""27"", ""47"", ""49"", ""7"", ""62"", ""46"", ""86"", ""3"", ""72"", ""16"", ""44"", ""33"", ""64"", ""48"", ""11"", ""34"", ""35"", ""9"", ""66"", ""84"", ""36"", ""85"", ""88""]"
+1_4,The Demon 170 senses ethanol content and adjusts boost pressure and ignition timing to optimize performance while preventing engine knock.,"[""49"", ""7"", ""62"", ""33"", ""88"", ""96""]"
+1_5,"The Demon 170 adjusts power to the fuel’s ethanol content, delivering full power when that content reaches at least 65%.","[""27"", ""46"", ""72"", ""16"", ""44"", ""33"", ""64"", ""48"", ""11"", ""34"", ""97"", ""89""]"
+1_6,"Because E85 contains less energy than gasoline, producing the same power requires about 25% more fuel, reducing its cost advantage.","[""27"", ""47"", ""49"", ""7"", ""62"", ""46"", ""3"", ""72"", ""16"", ""44"", ""33"", ""64"", ""48"", ""11"", ""34"", ""35"", ""9"", ""66"", ""84"", ""36"", ""85"", ""98"", ""88""]"
+1_7,"Government subsidies often make E85 cheaper than premium gasoline, although drivers must refuel more frequently.","[""47"", ""72"", ""16"", ""35"", ""85"", ""82"", ""38""]"
+1_8,"At full throttle on E85, the Demon 170 can empty its fuel tank in about seven minutes, illustrating the fuel demand of peak performance.","[""27"", ""46"", ""3"", ""64"", ""11"", ""91""]"
+1_9,Corn-derived E85 has roughly 40% lower lifecycle carbon emissions than conventional gasoline.,"[""49"", ""34"", ""9"", ""84"", ""96""]"
+1_10,The Demon 170’s E85-compatible fuel-system overhaul includes ethanol-resistant components and new spark plugs to optimize combustion.,"[""56"", ""87""]"

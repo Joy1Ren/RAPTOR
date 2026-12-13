@@ -87,6 +87,27 @@ def load_query(config: dict[str, Any], context: dict[str, Any]) -> tuple[str, st
 
 
 
+# benchmark.yaml's optional oracle keys -> OracleLabel's arguments. oracle_ground_truth_path sits in
+# the use case, beside ground_truth_path; the other two at the top level.
+_ORACLE_KEYS = {
+    "oracle_queries_path": "queries_path",
+    "oracle_dir": "oracle_dir",
+    "oracle_ground_truth_path": "ground_truth_path",
+}
+
+
+def oracle_paths(config: dict[str, Any], use_case: str, context: dict[str, Any]) -> dict[str, Any]:
+    """OracleLabel's path arguments from benchmark.yaml. Raises if a key is missing, so call it only
+    when the oracle is used. The ground-truth path keeps `{subset_stem}` for OracleLabel to fill."""
+    declared = {**config, **config["use_cases"][use_case]}
+    missing = [key for key in _ORACLE_KEYS if not declared.get(key)]
+    if missing:
+        raise ValueError(f"{Path(config['_path']).name} declares no {', '.join(missing)}")
+    context = {**context, "subset_stem": "{subset_stem}"}
+    paths = {arg: declared[key].format(**context) for key, arg in _ORACLE_KEYS.items()}
+    return {**paths, "queries_path": Path(paths["queries_path"]), "oracle_dir": Path(paths["oracle_dir"])}
+
+
 def expose_query_data(config: dict[str, Any], context: dict[str, Any]) -> None:
     """Make a use case's dataset directory hold only what this query may see.
 

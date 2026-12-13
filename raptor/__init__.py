@@ -5,6 +5,7 @@ subset and measuring their cost, latency and quality.
     raptor.RAPTOR               the optimization agent
     raptor.PhysicalPipeline     plans built from palimpzest's physical operators
     raptor.DataSampler          builds the optimization subset plans are scored on
+    raptor.OracleLabel          labels that subset when there is no ground truth
 
 Submodules and the names below load on first use, so a light module such as `raptor.routing` or
 `raptor.subsets` imports without palimpzest.
@@ -13,11 +14,12 @@ from __future__ import annotations
 
 import importlib
 
-_SUBMODULES = {"physical_pipeline", "sampling", "tools"}
+_SUBMODULES = {"oracle", "physical_pipeline", "sampling", "tools"}
 _EXPORTS = {
     "RAPTOR": "raptor.core_agent",
     "PhysicalPipeline": "raptor.physical_pipeline",
     "DataSampler": "raptor.sampling",
+    "OracleLabel": "raptor.oracle",
     "ResultsStore": "raptor.results_store",
     "PlanQualityEvaluator": "raptor.plan_quality_evaluator",
     "QualityResult": "raptor.plan_quality_evaluator",

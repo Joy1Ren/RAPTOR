@@ -3,6 +3,10 @@ quality_adapter: benchmarks.summary_haystack.quality_evaluator
 results_prefix: '{results_dir}/summary_haystack/{use_case}/q{query_id}/{runner}'
 sampling_dir: '{results_dir}/summary_haystack/{use_case}/_sampling'
 sampling_results_path: '{results_dir}/summary_haystack/{use_case}/_sampling/sampling_results.json'
+# Oracle ground truth for running without labels (raptor/oracle). oracle_queries.yaml repeats the
+# task prompts; keep them in sync by hand.
+oracle_queries_path: '{benchmark_dir}/oracle_queries.yaml'
+oracle_dir: '{results_dir}/summary_haystack/{use_case}/_oracle_label'
 use_cases:
   news1:
     query_source:
@@ -179,6 +183,7 @@ use_cases:
       id_col: idx
     subset_path: '{benchmark_dir}/datasubset_opt/news1/Q{query_id}_subset.csv'
     ground_truth_path: '{benchmark_dir}/ground_truth/news1/Q{query_id}_gt.csv'
+    oracle_ground_truth_path: '{benchmark_dir}/ground_truth/news1/oracle/{subset_stem}_gt.csv'
   conv1:
     query_source:
       type: text
@@ -372,4 +377,5 @@ use_cases:
       id_col: idx
     subset_path: '{benchmark_dir}/datasubset_opt/conv1/Q{query_id}_subset.csv'
     ground_truth_path: '{benchmark_dir}/ground_truth/conv1/Q{query_id}_gt.csv'
+    oracle_ground_truth_path: '{benchmark_dir}/ground_truth/conv1/oracle/{subset_stem}_gt.csv'
 expose_insight: true

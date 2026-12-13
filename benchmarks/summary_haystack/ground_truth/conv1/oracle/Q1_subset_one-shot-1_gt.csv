@@ -1,0 +1,7 @@
+insight_id,insight,doc_idxs
+1_1,"Patients report chest pain after meals, prompting doctors to discuss possible causes, diagnostic tests, or acid-reducing treatment.","[""21"", ""22"", ""75""]"
+1_2,"Patients link back pain to prolonged sitting, leading doctors to discuss exercises, aggravating activities, further tests, or specialist evaluation.","[""46"", ""34"", ""79"", ""12""]"
+1_3,"When chest pain or headaches become more persistent or intense over several days, doctors revisit treatment plans or consider further testing or referral.","[""66"", ""21"", ""22"", ""97"", ""88"", ""39"", ""86"", ""35""]"
+1_4,Doctors encourage patients to record symptoms and possible triggers in a diary or log to identify patterns and guide care.,"[""46"", ""88"", ""87"", ""42"", ""3"", ""78"", ""12"", ""13"", ""53"", ""93""]"
+1_5,"Patients report missing about two days of work because headaches, fatigue, chest pain, or breathing difficulties interfere with functioning, and doctors ask about that impact.","[""97"", ""39"", ""35"", ""76"", ""18""]"
+1_6,"Patients and doctors discuss caffeine, stress, or exertion as possible factors in heart palpitations, leading to advice about monitoring symptoms, reducing caffeine, or reviewing medication.","[""87"", ""29"", ""40"", ""54"", ""13""]"

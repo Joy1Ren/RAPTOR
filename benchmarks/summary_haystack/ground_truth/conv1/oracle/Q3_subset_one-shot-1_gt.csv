@@ -1,0 +1,7 @@
+insight_id,insight,doc_idxs
+3_1,"When patients report dizziness while taking migraine medication, doctors consider the drug a possible cause and discuss stopping it or switching to an alternative.","[""75"", ""31"", ""63"", ""82"", ""1""]"
+3_2,"After lab results show substantially improved cholesterol levels, doctors propose discontinuing cholesterol medication, and patients agree.","[""43"", ""70"", ""15""]"
+3_3,Doctors review vitamin D supplement doses against lab results and recommend increasing the dose when levels need improvement.,"[""70"", ""40"", ""62""]"
+3_4,"When doctors identify a potential interaction between a new anxiety medication and an existing antidepressant, they discuss adjusting or reassessing the medication plan.","[""43"", ""26"", ""57""]"
+3_5,"When home blood-pressure readings remain high or fluctuate despite heart medication, doctors review the dosage and arrange follow-up to consider an adjustment.","[""87"", ""40"", ""7""]"
+3_6,"When an existing antihistamine no longer controls allergy symptoms, doctors prescribe a different antihistamine for the patient to try.","[""26"", ""36""]"

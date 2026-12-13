@@ -1,0 +1,7 @@
+insight_id,insight,doc_idxs
+9_1,"Doctors advise checking blood pressure at home each morning and evening to track changes for follow-up, with some describing about 120/80 mmHg as normal or ideal.","[""86"", ""72"", ""14"", ""62"", ""49"", ""24"", ""87"", ""7"", ""40""]"
+9_2,"Doctors advise using a glucometer before meals and at bedtime to guide blood-sugar management, commonly giving 80–130 mg/dL as the premeal target.","[""72"", ""56"", ""5"", ""47"", ""94"", ""31""]"
+9_3,"Doctors recommend using a home pulse oximeter to check blood-oxygen saturation, generally aiming for readings above 95%.","[""86"", ""13"", ""50"", ""45"", ""74"", ""30""]"
+9_4,"When fever is a concern, doctors advise logging temperature daily, often with a digital thermometer, to identify fevers or persistently high readings.","[""14"", ""85"", ""46"", ""93"", ""24"", ""53""]"
+9_5,Doctors suggest checking heart rate with a fitness tracker or manual pulse count and recording irregularities to discuss at follow-up.,"[""14"", ""85"", ""46"", ""93"", ""13"", ""51"", ""30""]"
+9_6,Doctors recommend weighing oneself each morning to track fluctuations that may warrant attention.,"[""56"", ""5"", ""62"", ""94"", ""31""]"

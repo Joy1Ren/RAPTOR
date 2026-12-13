@@ -1,0 +1,75 @@
+# What the oracle (raptor/oracle) is asked about each document, for queries 1-8. The wording is
+# benchmark.yaml's task_prompts, minus their output instructions, plus the SBTi exclusions the
+# ground-truth labelers were given (ground_truth/llm_grading/label_with_models.py); keep them in sync
+# by hand.
+# Each condition is answered once per document and shared by every query that names it.
+name: Sustainability Reports
+
+use_cases:
+  sustainability:
+    record_noun: company document
+    conditions:
+      re100_member:
+        kind: classify
+        text: >-
+          it states that the company that issued the document is a member of RE100, the global
+          initiative of companies committed to 100% renewable electricity.
+      sbti_validated:
+        kind: classify
+        text: >-
+          it states that the Science Based Targets initiative (SBTi) has validated (also called
+          approved) an emissions reduction target of the company that issued the document. A
+          commitment to set targets, targets submitted but not yet validated, or targets merely
+          called science-based do not count, and neither do targets of its parent, investees or
+          suppliers.
+      internal_carbon_price:
+        kind: classify
+        text: >-
+          An internal carbon price is a monetary value assigned to greenhouse gas emissions as a
+          means of accounting for the costs of climate change regulation or a company's climate
+          action ambitions. It states that the company that issued it currently uses an internal
+          carbon price.
+      fatalities:
+        kind: count
+        text: >-
+          the number of work-related fatalities among the employees and contractors of the company
+          that issued the document during the period the document reports on.
+      manufacturing:
+        kind: classify
+        text: >-
+          the primary economic activity of the company that issued the document is manufacturing.
+    queries:
+      "1":
+        all_of: [re100_member]
+        span:
+          of: re100_member
+          spec: >-
+            one verbatim quote from the document: the complete phrase or sentence that states it,
+            copied exactly as it appears in the document, so that the quote sufficiently justifies
+            the verdict
+      "2":
+        all_of: [sbti_validated]
+        span:
+          of: sbti_validated
+          spec: >-
+            one verbatim quote from the document: the complete phrase or sentence that states it,
+            copied exactly as it appears in the document, so that the quote sufficiently justifies
+            the verdict
+      "3":
+        all_of: [internal_carbon_price]
+        span:
+          of: internal_carbon_price
+          spec: >-
+            one verbatim quote from the document: the complete phrase or sentence that states it,
+            copied exactly as it appears in the document, so that the quote sufficiently justifies
+            the verdict, including the price if the document states one
+      "4":
+        all_of: [{fatalities: [1, 4]}]
+      "5":
+        all_of: [manufacturing, sbti_validated]
+      "6":
+        all_of: [manufacturing, internal_carbon_price]
+      "7":
+        all_of: [sbti_validated, {not: internal_carbon_price}]
+      "8":
+        all_of: [internal_carbon_price, {not: sbti_validated}]

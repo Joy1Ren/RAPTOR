@@ -1,0 +1,7 @@
+insight_id,insight,doc_idxs
+7_1,"Doctors proposed cardiologist referrals to investigate whether dizziness, nausea, headaches, chest pain or shortness of breath reflected a heart condition, sometimes surprising patients who had not expected to see a heart specialist.","[""81"", ""61"", ""64"", ""20"", ""10"", ""5"", ""90"", ""44"", ""29""]"
+7_2,"For persistent dizziness, sometimes accompanied by headaches, doctors recommended a neurologist to help identify the cause.","[""58"", ""10"", ""77""]"
+7_3,"Before specialist evaluation, doctors requested tests such as an MRI, ECG, blood count or spirometry to clarify the patient's condition.","[""58"", ""5"", ""90"", ""44"", ""55"", ""29"", ""17"", ""43"", ""77"", ""4"", ""62"", ""98"", ""18""]"
+7_4,"Doctors said a specialist appointment could take about 3–4 weeks, giving patients a timeframe for the referral.","[""81"", ""64"", ""20"", ""46"", ""10"", ""90""]"
+7_5,Doctors said they would send specialists detailed referral letters with the patient's history and recent symptoms or findings within two days.,"[""61"", ""46"", ""78"", ""5"", ""29""]"
+7_6,"Patients were advised to bring prior medical records or test results, often with a current medication list, to help the specialist understand their history.","[""64"", ""78"", ""55"", ""92"", ""17"", ""11""]"

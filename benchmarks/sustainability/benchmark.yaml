@@ -1,10 +1,10 @@
 name: Sustainability Reports
 quality_adapter: benchmarks.sustainability.quality_evaluator
 
-# Eight questions over the SAME 140 company documents (docetl's sustainability train 40 + test
+# Eight questions over the SAME 140 company documents (MOAR's sustainability train 40 + test
 # 100, copied into dataset/source/; dataset/sustainability_140.csv carries only idx and document).
 # queries.py binds each query id to its question and holds the definitions; the wording below
-# repeats them, as does baseline_plans.yaml. Keep the three in sync by hand. The frontier labelers were given
+# repeats them, as do baseline_plans.yaml and oracle_queries.yaml. Keep the four in sync by hand. The frontier labelers were given
 # the same definitions, plus, for SBTi, a sentence on what does not count
 # (ground_truth/llm_grading/label_with_models.py).
 #
@@ -15,6 +15,10 @@ quality_adapter: benchmarks.sustainability.quality_evaluator
 results_prefix: "{results_dir}/sustainability/q{query_id}/{runner}"
 sampling_dir: "{results_dir}/sustainability/_sampling"
 sampling_results_path: "{results_dir}/sustainability/_sampling/sampling_results.json"
+# Oracle ground truth for running without labels (raptor/oracle): its queries, and where it stores
+# per-document labels, run records and accuracy reports.
+oracle_queries_path: "{benchmark_dir}/oracle_queries.yaml"
+oracle_dir: "{results_dir}/sustainability/_oracle_label"
 
 use_cases:
   sustainability:
@@ -152,3 +156,5 @@ use_cases:
     subset_path: "{benchmark_dir}/datasubset_opt/Q{query_id}_subset.csv"
     # one file per query, built from the frontier-model labels by ground_truth/llm_grading/build_ground_truth.py
     ground_truth_path: "{benchmark_dir}/ground_truth/Q{query_id}_gt.csv"
+    # One oracle file per subset, named after it.
+    oracle_ground_truth_path: "{benchmark_dir}/ground_truth/oracle/{subset_stem}_gt.csv"

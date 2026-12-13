@@ -1,0 +1,7 @@
+insight_id,insight,doc_idxs
+4_1,"When doctors proposed a provisional diagnosis, they explained its mechanism: GERD involves stomach acid flowing back into the esophagus, while orthostatic hypotension involves a blood-pressure drop on standing.","[""84"", ""21""]"
+4_2,"Doctors explained that elevated inflammatory markers suggest inflammation that may relate to symptoms but do not identify its cause, prompting further investigation for possibilities such as infection or autoimmune disease.","[""80"", ""38"", ""91"", ""32"", ""6"", ""59""]"
+4_3,"Doctors described autoimmune disease, in which the immune system attacks the body’s own tissue, and infection as possible explanations for persistent symptoms, with further tests needed to distinguish them rather than treating either as confirmed.","[""55"", ""91"", ""14"", ""59""]"
+4_4,"Doctors described family history or genetic markers as possible predispositions to symptoms, not established genetic causes, and recommended further investigation.","[""55"", ""58"", ""84"", ""88"", ""44""]"
+4_5,"Doctors cited studies of 200 patients linking pollutants or toxins to symptoms when raising environmental exposure as a less-common possible cause, without asserting that exposure caused the patient’s symptoms.","[""58"", ""38"", ""91"", ""14"", ""71""]"
+4_6,"For symptoms such as dizziness, headaches or nausea, doctors explained that a heart condition could sometimes be involved and recommended cardiac evaluation to rule it out.","[""64"", ""81"", ""20"", ""39"", ""61"", ""90"", ""48"", ""10"", ""44""]"
