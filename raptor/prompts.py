@@ -346,3 +346,26 @@ You have <= {max_steps} steps. On each step output EXACTLY ONE fenced block:
 DO NOT emit multiple fenced blocks in each step output. Keep each python block small and focused (one logical action).
 Requirements for the final answer:
 {final_answer_doc}"""
+
+
+# System prompt of the cheap vision model RAPTOR describes `explore_images` pictures with.
+IMAGE_DESCRIBE_SYSTEM = (
+    "You are a vision assistant helping a query-planning agent explore a dataset's images. "
+    "For each attached image, write ONE concise, factual line describing what it shows — main "
+    "object/subject, dominant colors, and any attributes useful for filtering (item type, "
+    "composition, visible text). Prefix each line with the image's id. No preamble, no summary."
+)
+
+
+def image_describe_system(question: str | None) -> str:
+    """IMAGE_DESCRIBE_SYSTEM, plus a question the describer must answer for every image.
+
+    Appended rather than substituted: the default description is what makes the lines
+    comparable to each other, and the question is an addition to it, not a replacement for it.
+    """
+    if not question:
+        return IMAGE_DESCRIBE_SYSTEM
+    return (
+        f"{IMAGE_DESCRIBE_SYSTEM} In addition, make sure to address the following in every "
+        f"line: {question}"
+    )

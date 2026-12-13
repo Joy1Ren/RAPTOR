@@ -1,6 +1,6 @@
 """Build the 140 documents the sustainability queries run on, and keep the source labels apart.
 
-docetl's 140 sustainability documents (its test 100 + train 40 splits, joined in
+MOAR's 140 sustainability documents (its test 100 + train 40 splits, joined in
 dataset/source/sustainability.json) carry each document's labels next to its text (document_category, economic_activity, company_name). A plan that sees them can copy the answer, so
 the dataset CSV keeps only `document` and `idx`, and the labels go to
 ground_truth/llm_grading/original_labels.csv. idx is the source dataset's own id.
@@ -25,7 +25,7 @@ from benchmarks.sustainability.paths import (
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--source", type=Path, default=SOURCE_JSON,
-                        help="docetl's 140 documents (default: dataset/source/sustainability.json)")
+                        help="MOAR's 140 documents (default: dataset/source/sustainability.json)")
     args = parser.parse_args()
 
     records = json.loads(args.source.read_text())

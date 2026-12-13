@@ -6,7 +6,7 @@ CUAD on neither). The constants below own the optimization policy, so the same r
 reused for another benchmark by pointing --config elsewhere.
 
 The runner name (--agent_type) is the axis you compare across: it names one optimizer/variant
--- `execute_optimizer_agentic`, `execute_optimizer_random`, ... -- and occupies the last segment
+-- `execute_optimizer_one-shot-1`, `execute_optimizer_random-1`, ... -- and occupies the last segment
 of `results_prefix`. Everything below that is this
 runner's own layout (trajectory/, metrics/, final_answer/, ...).
 """
@@ -18,17 +18,17 @@ import json
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
-
 from benchmarks.config import (
     build_context,
     format_path,
     load_benchmark,
     load_query,
+    oracle_paths,
 )
 from benchmarks.external_repo import activate
 from raptor import routing
-from raptor.core_agent import RAPTOR, RoutedClient, ResultsStore
+from raptor.core_agent import IMAGE_DESCRIBER_MODEL, RAPTOR, RoutedClient, ResultsStore
+from raptor.oracle import OracleLabel
 from raptor.sampling import (
     MODES as SAMPLER_MODES,
     DataSampler,
@@ -39,12 +39,12 @@ from raptor.sampling.constants import (
     DEFAULT_ALPHA,
     DEFAULT_EMBED_WORKERS,
     DEFAULT_EMBEDDING_MODEL,
-    IMAGE_DESCRIBER_MODEL,
+    DEFAULT_SAMPLE_SIZE,
+    DEFAULT_SAMPLER_MODEL,
 )
 
 # Optimization policy: intentionally kept in code rather than benchmark YAML.
 # MODEL = 'openai/gpt-5.6-terra'
-DATA_SAMPLER_MODEL = "openai/gpt-5"
 MAX_STEPS = 40
 # How many times the chosen plan is executed on the FULL dataset once the search ends.
 # Whether that happens at all is per-invocation: --final-eval/--no-final-eval.
@@ -68,18 +68,8 @@ def _report_reused_subset(
     results_path = format_path(template, context)
     record = None
     if results_path.exists():
-        try:
-            entry = json.loads(results_path.read_text()).get(str(query_id))
-        except Exception:
-            entry = None
-        if isinstance(entry, dict) and "sampled_ids" in entry:
-            # A flat, pre-nesting record from the old sampler. It still describes a real run,
-            # so report it rather than claiming there is nothing here.
-            record = {**entry, "mode": f"{entry.get('sample_method', 'legacy')} (legacy record)"}
-        elif isinstance(entry, dict):
-            # {query_id: {subset label: record}} -- the subset file is per label, so is its record.
-            if isinstance(entry.get(label), dict):
-                record = entry[label]
+        # {query_id: {subset label: record}}
+        record = json.loads(results_path.read_text()).get(str(query_id), {}).get(label)
     if record:
         cost = record.get("cost", {})
         print(
@@ -92,8 +82,7 @@ def _report_reused_subset(
     else:
         print(
             f"Reusing existing subset: {subset_path}\n"
-            f"  no {label} sampling record for query {query_id} in {results_path} — it predates "
-            "DataSampler recording every mode, random included."
+            f"  no {label} sampling record for query {query_id} in {results_path}"
         )
 
 
@@ -117,7 +106,7 @@ def main() -> None:
         required=True,
         help=(
             "runner name: the last segment of results_prefix, and the axis you compare across "
-            "(e.g. execute_optimizer_agentic, execute_optimizer_random)"
+            "(e.g. execute_optimizer_one-shot-1, execute_optimizer_random-1)"
         ),
     )
     # Only benchmarks with a scale-factor axis need this: SemBench keys its dataset, subset,
@@ -131,8 +120,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--embedding-model",
-        default=None,
-        help="embedding model; required for every --sample-method except random",
+        default=DEFAULT_EMBEDDING_MODEL,
+        help="embedding model baseline and one-shot sampling score rows with (default: %(default)s)",
     )
     parser.add_argument(
         "--core-model",
@@ -151,12 +140,12 @@ def main() -> None:
         help = "model for exploration checker"
     )
     parser.add_argument(
-        "--data-sampler-model", default=DATA_SAMPLER_MODEL,
-        help="model the data sampler writes its retrieval spec with",
+        "--data-sampler-model", default=DEFAULT_SAMPLER_MODEL,
+        help="model one-shot sampling writes its retrieval spec with (default: %(default)s)",
     )
     parser.add_argument(
         "--image-describer-model", default=IMAGE_DESCRIBER_MODEL,
-        help="cheap vision model the agent and the data sampler describe images with",
+        help="cheap vision model the agent describes images with",
     )
     parser.add_argument(
         "--sample-method",
@@ -167,11 +156,7 @@ def main() -> None:
         help=(
             "subset method used with --opt-subsample. "
             "random = uniform draw; baseline = BM25 + embedding over the raw query, no LLM call; "
-            "one-shot = one LLM call writes the retrieval spec; "
-            "one-shot-gradient = the same spec, but each stratum is spread across its ranking "
-            "(half top, a quarter median, a quarter 90th percentile) instead of taking its "
-            "top-m; "
-            "agentic = one-shot, then up to two revisions after inspecting what was retrieved"
+            "one-shot = one LLM call writes the retrieval spec"
         ),
     )
     parser.add_argument(
@@ -185,23 +170,13 @@ def main() -> None:
         ),
     )
     parser.add_argument(
-        "--idx-specification",
-        action="store_true",
-        help=(
-            "guided sampling only: let the sampling agent name specific rows to include, by id, "
-            "in a `preselected_idx` list. Those rows enter the subset unscored, and the strata "
-            "allocate --sample-size minus their count"
-        ),
-    )
-    parser.add_argument(
         "--sample-size",
         type=int,
-        default=None,
+        default=DEFAULT_SAMPLE_SIZE,
         help=(
-            "rows in the optimization subset. Required with --opt-subsample; drives every "
-            "--sample-method including random, so subsets stay comparable across modes. "
-            "Deliberately has no default: the subset size is an experiment parameter, and a "
-            "silent one makes two runs look comparable when they are not."
+            "rows in the optimization subset built with --opt-subsample; drives every "
+            "--sample-method including random, so subsets stay comparable across modes "
+            "(default: %(default)s)"
         ),
     )
     parser.add_argument(
@@ -256,6 +231,18 @@ def main() -> None:
             "(`plan_results_agg`), and tell them to prefer lower-variance plans. Off by default."
         ),
     )
+    oracle_group = parser.add_mutually_exclusive_group()
+    oracle_group.add_argument(
+        "--oracle-label",
+        action="store_true",
+        help="label the optimization subset with the oracle (raptor/oracle) and score the search "
+             "against it; the final full-dataset evaluation keeps the benchmark's ground truth",
+    )
+    oracle_group.add_argument(
+        "--oracle-gt",
+        action="store_true",
+        help="score the search against the subset's existing oracle ground truth",
+    )
     args = parser.parse_args()
     routing.check_keys()
 
@@ -290,18 +277,12 @@ def main() -> None:
     if args.opt_subsample:
         # Every mode, random included, runs through DataSampler, which needs an embedding cache
         # and a record of what it selected.
-        if args.sample_method != "random" and not args.embedding_model:
-            parser.error(
-                f"--embedding-model is required with --opt-subsample --sample-method {args.sample_method}"
-            )
         missing = [k for k in ("sampling_dir", "sampling_results_path") if not benchmark.get(k)]
         if missing:
             parser.error(
                 f"{config_path.name} declares no {' or '.join(missing)}, so sampling has "
                 "nowhere to cache embeddings or record what it selected."
             )
-    if args.opt_subsample and args.sample_size is None:
-        parser.error("--opt-subsample needs --sample-size: how many rows the subset should hold.")
     if not args.opt_subsample and not subset_path.exists():
         parser.error(
             f"Optimization subset not found: {subset_path}. "
@@ -311,44 +292,41 @@ def main() -> None:
         raise FileNotFoundError(f"Query dataset not found: {source_csv}. Run the benchmark extractor first.")
 
     dataset_config = use_case_config["dataset"]
-    # Which column identifies a row is the benchmark's to declare (dataset.id_col). Read as str so
-    # ids never round-trip through float.
+    # Which column identifies a row is the benchmark's to declare (dataset.id_col).
     id_col = dataset_config.get("id_col", "idx")
-    source_df = pd.read_csv(source_csv, dtype={id_col: str})
     quality_evaluator_cls = _load_adapter(benchmark["quality_adapter"])
-    llm = RoutedClient(args.core_model, reasoning_effort="medium")
+    llm = RoutedClient(args.core_model, reasoning_effort="medium", reasoning_summary=True)
+    # RAPTOR builds the subset itself from a sampler; without --opt-subsample it is handed the
+    # existing one instead.
+    sampler = None
     if args.opt_subsample:
-        image_dir = dataset_dir / dataset_config.get("image_subdir", "images")
-        # baseline needs no chat model, only embeddings; random needs neither; the two LLM
-        # modes plan with `llm`.
-        no_llm = args.sample_method in ("baseline", "random")
-        DataSampler(
-            query_id=args.query_id,
-            use_case=args.use_case,
-            query_text=task,
-            df=source_df,
-            mode=args.sample_method,
+        sampler = DataSampler(
+            args.sample_method,
+            args.sample_size,
             subset_id=args.subset_id,
-            llm_client=None if no_llm else RoutedClient(args.data_sampler_model, reasoning_effort="medium"),
-            embedding_model=args.embedding_model or DEFAULT_EMBEDDING_MODEL,
-            id_col=id_col,
-            image_dir=str(image_dir) if "image" in modalities else None,
-            # An image-only query's table carries no scorable text, so BM25 and the keyphrase
-            # matcher have nothing to read and the dense score rides on the image alone.
-            text_cols=None if "text" in modalities else [],
-            cache_dir=str(format_path(benchmark["sampling_dir"], context)),
-            subset_out_path=str(subset_path),
-            results_path=str(format_path(benchmark["sampling_results_path"], context)),
-            sample_size=args.sample_size,
+            llm_model=args.data_sampler_model,
+            embedding_model=args.embedding_model,
             alpha=args.sample_alpha,
-            llm_model=None if no_llm else args.data_sampler_model,
-            image_describer_model=args.image_describer_model,
             embed_workers=args.embed_workers,
             no_image_emb=args.no_image_emb,
-            idx_specification=args.idx_specification,
-        ).sample()
+            subset_path=subset_path,
+            cache_dir=format_path(benchmark["sampling_dir"], context),
+            results_path=format_path(benchmark["sampling_results_path"], context),
+        )
     else:
         _report_reused_subset(benchmark, context, subset_path, args.query_id, label)
+
+    oracle, subset_gt_path = None, None
+    if args.oracle_label or args.oracle_gt:
+        try:
+            oracle = OracleLabel(**oracle_paths(benchmark, args.use_case, context), use_case=args.use_case)
+        except ValueError as e:
+            parser.error(str(e))
+        if args.oracle_gt:
+            subset_gt_path = oracle.ground_truth_file(subset_path)
+            if not subset_gt_path.exists():
+                parser.error(f"Oracle ground truth not found: {subset_gt_path}. Pass --oracle-label to create it.")
+            oracle = None
 
     agent = RAPTOR(
         llm, max_steps=MAX_STEPS, verbose=True,
@@ -372,13 +350,17 @@ def main() -> None:
             "num_final_eval_runs": NUM_FINAL_EVAL_RUNS,
             "data_dir": str(dataset_dir),
             "gt_path": str(ground_truth_path),
-            "subset_path": str(subset_path),
             "dataset_path": str(source_csv),
+            "modalities": list(modalities),
             "id_col": id_col,
             "quality_evaluator_cls": quality_evaluator_cls,
             "image_subdir": dataset_config.get("image_subdir", "images"),
             "runcount": args.runcount,
+            **({"subset_gt_path": str(subset_gt_path)} if subset_gt_path else {}),
         },
+        subset_path=None if sampler else subset_path,
+        sampler=sampler,
+        oracle=oracle,
     )
     final_answer_path.parent.mkdir(parents=True, exist_ok=True)
     answers = json.loads(final_answer_path.read_text()) if final_answer_path.exists() else {}

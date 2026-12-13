@@ -5,5 +5,5 @@
     python -m benchmarks.cuad.ground_truth.cleaning.per_query_gt   # ground_truth/Q{1..8}_gt.csv
 
 Inputs: CUADv1.json and category_descriptions.csv here, plus dataset/source/: CUAD-master_clauses.csv
-and cuad.json (docetl's 140 contracts).
+and cuad.json (MOAR's 140 contracts).
 """

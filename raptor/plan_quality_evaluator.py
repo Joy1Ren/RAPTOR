@@ -62,6 +62,7 @@ class PlanQualityEvaluator:
         # score_plan call's share; an adapter whose scorer calls no LLM leaves both at 0.
         self.quality_judge_cost_usd = 0.0
         self.last_quality_judge_cost_usd = 0.0
+        self.last_quality_counts = None     # score_plan sets it when its metric has counts
         # SummHay: the last scored summary's insight bullets minus [N_insights]; None elsewhere.
         self.last_bullet_diff = None
         # The judge itself, for adapters that have one: exposes `.model` and `.reasoning_effort`,
@@ -154,7 +155,7 @@ class PlanQualityEvaluator:
 
         The parameters are unnamed here on purpose: the benchmarks' scorers take genuinely
         different inputs -- SemBench's take the ground truth as a DataFrame and return one of its
-        own metric dataclasses, docetl's CUAD scorer reads a ground-truth FILE and scores over a
+        own metric dataclasses, CUAD's scorer reads a ground-truth FILE and scores over a
         document population read from the dataset -- so every form is offered on every call and
         the implementation names only the ones it uses.
 
@@ -180,8 +181,8 @@ class PlanQualityEvaluator:
         Purely a debugging artifact -- the run's opt_results/<plan>/ directory keeps it next to
         the plan's raw output so a surprising quality score can be read back to its input. It is
         a hook rather than a plain CSV dump because "what the scorer consumes" is exactly what
-        differs per benchmark: SemBench hands its evaluator the normalized frame, while CUAD
-        hands docetl a narrow JSON of {filename, clauses} records no frame in the engine holds.
+        differs per benchmark: SemBench hands its evaluator the normalized frame, while CUAD's
+        scorer takes a narrow JSON of {filename, clauses} records no frame in the engine holds.
         """
         raise NotImplementedError(
             f"{type(self).__name__} must implement write_scoring_input(); see "

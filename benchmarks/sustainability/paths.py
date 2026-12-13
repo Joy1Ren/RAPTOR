@@ -1,6 +1,6 @@
 """Where the sustainability benchmark reads from.
 
-The 140 company documents are docetl's sustainability splits (40 train + 100 test), joined in
+The 140 company documents are MOAR's sustainability splits (40 train + 100 test), joined in
 dataset/source/sustainability.json. Their source labels come from the Hugging Face dataset
 DataNeed/company-reports, version 2024_01_22, where GPT-3.5-turbo extracted every field from the
 first 2,500 characters of each report.
@@ -12,7 +12,7 @@ from pathlib import Path
 SUSTAINABILITY_DIR = Path(__file__).resolve().parent
 
 DATASET_DIR = SUSTAINABILITY_DIR / "dataset"
-# docetl's test/ and train/ sustainability.json, joined. Read only by prepare_sustainability_data.py.
+# MOAR's test/ and train/ sustainability.json, joined. Read only by prepare_sustainability_data.py.
 SOURCE_JSON = DATASET_DIR / "source" / "sustainability.json"
 DATASET_CSV = DATASET_DIR / "sustainability_140.csv"
 DATASUBSET_DIR = SUSTAINABILITY_DIR / "datasubset_opt"

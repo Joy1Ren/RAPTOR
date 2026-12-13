@@ -20,7 +20,8 @@ def score_returned_set(returned: dict[str, str], wanted: set[str], judgeable: se
     """`returned` maps each returned document key to its quote ("" when the plan gave none),
     `wanted` is the set that qualifies, and `judgeable` the documents the score is over (the
     population the plan ran on, less any the ground truth cannot settle). With `gold_spans`, a hit
-    also needs `span_score(gold, quote) > threshold`."""
+    also needs `span_score(gold, quote) > threshold`. When nothing qualifies, returning nothing
+    scores 1.0 and returning anything 0.0, as in SemBench."""
     returned_keys = set(returned) & judgeable
     wanted = wanted & judgeable
     found = returned_keys & wanted
@@ -29,9 +30,12 @@ def score_returned_set(returned: dict[str, str], wanted: set[str], judgeable: se
                  if span_score(gold_spans.get(key) or [], returned[key]) > threshold}
     hits = len(found)
     wrong = len(returned_keys - wanted)
-    precision = hits / (hits + wrong) if hits + wrong else 0.0
-    recall = hits / len(wanted) if wanted else float("nan")
-    f1 = 2 * precision * recall / (precision + recall) if hits else 0.0
+    if wanted:
+        precision = hits / (hits + wrong) if hits + wrong else 0.0
+        recall = hits / len(wanted)
+        f1 = 2 * precision * recall / (precision + recall) if hits else 0.0
+    else:
+        f1 = 0.0 if returned_keys else 1.0
     return {"score": f1,
             "counts": identification_counts(judgeable, returned_keys, wanted, found,
                                             reason_checked=gold_spans is not None, threshold=threshold)}

@@ -96,9 +96,8 @@ def token_cost(model: str, prompt_tokens: int, completion_tokens: int = 0, cache
 
     Long-prompt rates come from litellm's row (gpt-6 above 272k prompt tokens, claude-haiku-5-5
     above 100k) but are applied here: litellm.cost_per_token applies the first and ignores the
-    second. Every LLM cost goes through this function -- the agent's, pz plan operators' (via
-    physical_pipeline/models.py) and MOAR's (via docetl/experiments/moar_llm.py) -- so all three are
-    priced alike."""
+    second. Every LLM cost goes through this function -- the agent's and the plan operators' (via
+    physical_pipeline/models.py) -- so all are priced alike."""
     row = litellm.model_cost[_price_key(model)]
     if "input_cost_per_token" not in row:
         input_cost, output_cost = litellm.cost_per_token(

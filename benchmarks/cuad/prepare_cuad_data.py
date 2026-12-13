@@ -32,7 +32,7 @@ SEED = 20260912
 
 
 def _source_names(source_json: Path) -> list[str]:
-    """docetl's 140 contracts, by source filename: the start of the 140, and of the idx numbering."""
+    """MOAR's 140 contracts, by source filename: the start of the 140, and of the idx numbering."""
     return [record["name"] for record in json.loads(source_json.read_text())]
 
 
@@ -40,7 +40,7 @@ def build_name_to_idx(source_json: Path) -> dict[str, int]:
     """Assign every one of CUAD's 510 contracts a small sequential idx, keyed by its real "name"
     (source filename).
 
-    docetl's 140 come first, sorted. The rest of CUADv1 follows, sorted, so adding them never
+    MOAR's 140 come first, sorted. The rest of CUADv1 follows, sorted, so adding them never
     renumbered a document already in use (or in the embedding cache keyed by idx).
     """
     names = sorted(set(_source_names(source_json)))
@@ -58,7 +58,7 @@ def _gradable_everywhere(row: pd.Series) -> bool:
 
 def build_dataset(source_json: Path, ground_truth: pd.DataFrame,
                   idx_by_name: dict[str, int]) -> pd.DataFrame:
-    """docetl's 140 contracts, each one some query cannot grade swapped for a random gradable one."""
+    """MOAR's 140 contracts, each one some query cannot grade swapped for a random gradable one."""
     keep = {row["name"] for _, row in ground_truth.iterrows() if _gradable_everywhere(row)}
     documents = {doc["title"]: doc["paragraphs"][0]["context"]
                  for doc in json.loads(CUAD_JSON.read_text())["data"]}

@@ -1,4 +1,4 @@
-"""Which API, and which key, serves each model -- for RAPTOR and MOAR alike.
+"""Which API, and which key, serves each model.
 
 Models are named by OpenRouter id ("openai/gpt-6-luna", "google/gemini-3.8-flash"; a leading
 "openrouter/" is ignored). A provider in DIRECT is called on its own API with its own key; every
@@ -38,7 +38,7 @@ def is_direct(model: str) -> bool:
 
 def check_keys() -> None:
     """Fail now if a key in the table is unset: otherwise every call on that route fails, and pz
-    and docetl turn each failure into an empty answer."""
+    turns each failure into an empty answer."""
     missing = [env for env, _ in (OPENROUTER, *DIRECT.values()) if not os.environ.get(env)]
     if missing:
         sys.exit(f"Not set in the environment: {', '.join(missing)}")
@@ -79,7 +79,7 @@ def litellm_call(model: str, kwargs: dict, effort: str | None = None) -> tuple[s
             if effort:
                 extra_body["reasoning_effort"] = effort
         # OpenAI's /v1/chat/completions rejects function tools with a reasoning effort on newer
-        # models (docetl's send_output tool); litellm's "responses/" prefix sends them to
+        # models (e.g. a forced output tool); litellm's "responses/" prefix sends them to
         # /v1/responses and converts the answer back.
         if effort and _is_reasoning(name) and kwargs.get("tools"):
             model = "openai/responses/" + name
@@ -92,7 +92,7 @@ def litellm_call(model: str, kwargs: dict, effort: str | None = None) -> tuple[s
 
 def exit_if_out_of_quota(error: object) -> None:
     """OpenAI reports an exhausted balance as a 429, like a rate limit, so it would be retried with
-    backoff; pz and docetl then turn the failed call into a wrong answer. Stop the whole process
+    backoff; pz then turns the failed call into a wrong answer. Stop the whole process
     instead -- os._exit, since the call may be on a worker thread whose exceptions are swallowed.
     litellm's exception keeps only the message, so the chain is searched for OpenAI's own."""
     cause = error

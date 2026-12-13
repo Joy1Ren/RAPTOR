@@ -10,18 +10,18 @@ requires-python = ">=3.12"
 dependencies = [
     "palimpzest==1.5.3",
     "litellm>=1.82",
-    "openai>=1.0",
+    "openai>=1.66",
     "httpx>=0.24",
     "pandas>=2.0,<3.0",
     "numpy",
     "pydantic>=2.0",
     "rank-bm25>=0.2.2",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
 # What this repository's benchmark adapters, experiment runners and analysis scripts need on top.
 benchmarks = [
-    "pyyaml>=6.0",
     "duckdb",
     "tomli",
     "matplotlib>=3.5",

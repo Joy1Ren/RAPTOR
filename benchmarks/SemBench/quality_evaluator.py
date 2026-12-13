@@ -133,8 +133,9 @@ class QualityEvaluator(PlanQualityEvaluator):
     """Configure the reusable plan-quality machinery for SemBench datasets and metrics."""
 
     def has_ground_truth(self, ground_truth_df, ground_truth_path) -> bool:
-        """SemBench scores against the DataFrame, so having a ground truth means having rows."""
-        return ground_truth_df is not None and not ground_truth_df.empty
+        """SemBench scores against the DataFrame. An empty one still counts: SemBench's F1 gives
+        1.0 to an empty answer and 0.0 to anything else."""
+        return ground_truth_df is not None
 
     def write_scoring_input(self, plan_output_df: pd.DataFrame, path: Path) -> None:
         """SemBench hands its evaluator the normalized frame itself, so the scoring input is

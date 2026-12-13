@@ -78,7 +78,7 @@ def _dump_opt_debug_artifacts(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     raw_output_df.to_csv(out_dir / "raw_output.csv", index=False)
-    # The scorer's actual input, not a CSV rendering of it: for CUAD the two differ (docetl is
+    # The scorer's actual input, not a CSV rendering of it: for CUAD the two differ (its scorer is
     # handed narrow {filename, clauses} records that no frame in the engine holds), and the
     # whole point of this artifact is to read a surprising score back to what produced it.
     if evaluator is not None:
