@@ -1,12 +1,12 @@
 """The scoring spec: what to search for, over which columns, and how to weight it.
 
-`SamplingSpec` is the only thing that differs between the three modes -- `baseline` builds it
-from the raw query text, `one-shot` gets it from one LLM call, `agentic` revises it. Everything
-downstream consumes a validated spec and cannot tell which mode produced it.
+`SamplingSpec` is the only thing that differs between the two scored modes -- `baseline` builds
+it from the raw query text, `one-shot` gets it from one LLM call. Everything downstream consumes
+a validated spec and cannot tell which mode produced it.
 
 `validate_spec` repairs rather than rejects. A spec that names a column that does not exist, or
-carries an uncompilable filter, still yields a usable spec plus a list of warnings -- shown to
-the agent on its next round and recorded in the results. Sampling failure must never take down
+carries an uncompilable filter, still yields a usable spec plus a list of warnings, recorded in
+the results. Sampling failure must never take down
 the plan search that depends on it.
 """
 from __future__ import annotations
@@ -98,7 +98,7 @@ class SamplingSpec:
         `configured` is the set of components that were actually scored. A query string for a
         component that never ran -- baseline sets `bm25_query` even on an image-only table --
         reads as though it influenced the ranking, so it is left out. Passing None keeps
-        everything, which is what the feedback report wants.
+        everything.
         """
         out = asdict(self)
         out["keyphrases"] = list(self.keyphrases)
@@ -238,15 +238,9 @@ def validate_spec(
     query_text: str,
     default_alpha: float = DEFAULT_ALPHA,
     has_images: bool = False,
-    pinned_dense: tuple[str, ...] | None = None,
     text_columns: Sequence[str] | None = None,
 ) -> tuple[SamplingSpec, list[str]]:
-    """Turn one raw LLM payload into a usable spec. Never raises.
-
-    `pinned_dense` holds the dense column set fixed on rounds >= 2: changing it would mean
-    re-embedding the table, so the refinement schema omits the field and any value the model
-    sends anyway is ignored.
-    """
+    """Turn one raw LLM payload into a usable spec. Never raises."""
     warnings: list[str] = []
     # One definition of "all text columns" for every default below, so a column set the caller
     # excluded cannot reappear through a field the model happened to omit.
@@ -259,9 +253,8 @@ def validate_spec(
         ), warnings
 
     # An empty query means "do not score this component" and is honoured as written. Filling
-    # it in with the raw query text, as this used to, made it impossible for the agent to turn
-    # a scorer off -- it would ask for dense-only retrieval and get BM25 over the raw prompt
-    # anyway. The all-empty case is caught below.
+    # it in with the raw query text would make it impossible for the agent to turn a scorer
+    # off -- it would ask for dense-only retrieval and get BM25 over the raw prompt anyway. The all-empty case is caught below.
     bm25_query = _coerce_query(raw.get("bm25_query"))
     dense_query = _coerce_query(raw.get("dense_query"))
 
@@ -279,25 +272,17 @@ def validate_spec(
     )
     warnings.extend(w)
 
-    if pinned_dense is not None:
-        if raw.get("dense_columns"):
-            warnings.append(
-                "dense_columns: ignored — the dense target columns are fixed after round 1 "
-                "because changing them means re-embedding the table"
-            )
-        dense_cols = list(pinned_dense)
-    else:
-        default_dense = text_cols + ([IMAGE_FIELD] if has_images else [])
-        dense_cols, w = resolve_columns(
-            raw.get("dense_columns"),
-            df=df,
-            default=default_dense,
-            field="dense_columns",
-            allow_image=True,
-            has_images=has_images,
-            allow_empty=True,
-        )
-        warnings.extend(w)
+    default_dense = text_cols + ([IMAGE_FIELD] if has_images else [])
+    dense_cols, w = resolve_columns(
+        raw.get("dense_columns"),
+        df=df,
+        default=default_dense,
+        field="dense_columns",
+        allow_image=True,
+        has_images=has_images,
+        allow_empty=True,
+    )
+    warnings.extend(w)
 
     filter_expr = raw.get("filter")
     if filter_expr is not None and not isinstance(filter_expr, str):
@@ -333,7 +318,6 @@ def validate_plan(
     sample_size: int,
     default_alpha: float = DEFAULT_ALPHA,
     has_images: bool = False,
-    pinned_dense: tuple[str, ...] | None = None,
     text_columns: Sequence[str] | None = None,
 ) -> tuple[list[Stratum], list[str]]:
     """Turn one raw LLM payload into a stratified sampling plan. Never raises.
@@ -378,7 +362,6 @@ def validate_plan(
             query_text=query_text,
             default_alpha=default_alpha,
             has_images=has_images,
-            pinned_dense=pinned_dense,
             text_columns=text_columns,
         )
         sub_warnings.extend(w)

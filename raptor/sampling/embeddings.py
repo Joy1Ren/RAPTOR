@@ -130,9 +130,9 @@ class _Group:
 class EmbeddingCache:
     """Loads, grows, and persists row embeddings.
 
-    On-disk layout (unchanged filenames, so an existing cache is picked up as-is):
+    On-disk layout:
 
-        {cache_dir}/{slug}_embeddings.npz    ids/text (legacy), image_ids/image, ids__{fp}/vec__{fp}
+        {cache_dir}/{slug}_embeddings.npz    image_ids/image, ids__{fp}/vec__{fp}
         {cache_dir}/{slug}_embed_costs.json  per-row cost/latency + the column-set registry
     """
 
@@ -156,10 +156,6 @@ class EmbeddingCache:
         self._images: dict[str, np.ndarray] = {}
         self._row_costs: dict[str, dict] = {}
         self._column_sets: dict[str, list[str]] = {}
-        self._legacy_fp: str | None = None
-        # Verbatim legacy ids/text as read from disk, so a run that does not adopt them can
-        # still write them back rather than dropping paid-for vectors.
-        self._loaded_legacy: dict[str, Any] = {}
         self._query_cache: dict[str, np.ndarray] = {}
         self._dirty = False
         self._loaded = False
@@ -181,21 +177,18 @@ class EmbeddingCache:
             print(f"[sampling/embeddings] {msg}")
 
     # ------------------------------------------------------------------ load
-    def load(self, *, all_text_columns: Sequence[str]) -> None:
-        """Read the cache, adopting a legacy all-text-columns array where one is present."""
+    def load(self) -> None:
+        """Read the cache."""
         if self._loaded:
             return
         self._loaded = True
-        fp_all = column_fingerprint(all_text_columns)
 
         if self.cost_path.exists():
             try:
                 with open(self.cost_path) as fh:
                     raw = json.load(fh)
-                rows = raw.get("rows", raw if "embedding_model" not in raw else {})
-                self._row_costs = {str(k): v for k, v in rows.items()}
+                self._row_costs = {str(k): v for k, v in raw["rows"].items()}
                 self._column_sets = {str(k): list(v) for k, v in (raw.get("column_sets") or {}).items()}
-                self._legacy_fp = raw.get("legacy_text_fingerprint")
             except Exception as e:
                 self._log(f"could not read {self.cost_path.name} ({e}); starting cost record fresh")
 
@@ -208,8 +201,6 @@ class EmbeddingCache:
             return
 
         files = set(data.files)
-        if "ids" in files and "text" in files:
-            self._loaded_legacy = {"ids": data["ids"], "text": data["text"]}
         for name in files:
             if not name.startswith("vec__"):
                 continue
@@ -230,50 +221,15 @@ class EmbeddingCache:
             image = data["image"]
             self._images = {iids[i]: image[i] for i in range(len(iids))}
 
-        # Legacy adoption: the previous sampler wrote one all-text-columns array under
-        # ids/text with no record of which columns produced it. Adopt it as this column set's
-        # group -- that is what makes the embeddings already paid for still usable -- unless a
-        # previously recorded fingerprint proves it was built from different columns.
-        # `all_text_columns` empty means an image-only query: there is no text column set for
-        # the legacy vectors to belong to. Adopting them anyway files 2,435 real text vectors
-        # under fingerprint(()) -- the SHA of the empty string -- which both mislabels them and
-        # makes the next genuine text run fail the fingerprint check and re-embed the table at
-        # full cost. An image-only run must leave the text cache untouched.
-        if all_text_columns and fp_all not in self._groups and "ids" in files and "text" in files:
-            if self._legacy_fp is not None and self._legacy_fp != fp_all:
-                self._log(
-                    f"legacy ids/text array was built from a different column set "
-                    f"({self._legacy_fp} != {fp_all}); NOT adopting it. Those rows will be "
-                    "re-embedded for the current columns."
-                )
-            else:
-                ids = [str(x) for x in data["ids"].tolist()]
-                text = data["text"]
-                self._groups[fp_all] = _Group(
-                    fingerprint=fp_all,
-                    columns=list(all_text_columns),
-                    vecs={ids[i]: text[i] for i in range(len(ids))},
-                )
-                for rid in ids:
-                    entry = self._row_costs.setdefault(rid, {})
-                    by_fp = entry.setdefault("by_fp", {})
-                    by_fp.setdefault(
-                        fp_all,
-                        {"cost": entry.get("text_cost", 0.0), "latency": entry.get("text_latency", 0.0)},
-                    )
-                self._legacy_fp = fp_all
-                self._dirty = True
-                self._log(f"adopted {len(ids)} legacy text vectors as column set {fp_all}")
-
     # --------------------------------------------------------------- embedding
     def _count_reuse(self, key: tuple, sunk: Any, sunk_latency: Any = None) -> None:
         """Count one vector this run got for free because an EARLIER run had already paid.
 
         Two things are deliberately not counted. A vector embedded during this run and then
-        re-read by a later agentic round is not reuse -- this run paid for it, and it is
+        re-read by a later stratum is not reuse -- this run paid for it, and it is
         already in `embedding_rows_usd`; counting it again as sunk would report the same
-        dollars twice. And the same id seen across several rounds counts once, not once per
-        round. Both matter because `embedding_rows_usd_sunk` is the number used to argue the
+        dollars twice. And the same id seen across several strata counts once, not once per
+        stratum. Both matter because `embedding_rows_usd_sunk` is the number used to argue the
         sampler is cheap on a warm cache.
         """
         if key in self._embedded_this_run or key in self._counted_reuse:
@@ -387,7 +343,7 @@ class EmbeddingCache:
             self._dirty = True
 
     def embed_query(self, text: str) -> np.ndarray:
-        """Embed a query string once per run; repeats across rounds are free."""
+        """Embed a query string once per run; repeats across strata are free."""
         if text in self._query_cache:
             return self._query_cache[text]
         t0 = time.time()
@@ -435,7 +391,7 @@ class EmbeddingCache:
         return len(group.vecs) if group else 0
 
     # ------------------------------------------------------------------- save
-    def save(self, *, legacy_fingerprint: str | None = None) -> None:
+    def save(self) -> None:
         """Persist the grown cache, re-merging anything a concurrent run added first."""
         if not self._dirty:
             return
@@ -476,24 +432,6 @@ class EmbeddingCache:
             save_kwargs[f"ids__{fp}"] = np.asarray(ids)
             save_kwargs[f"vec__{fp}"] = np.asarray([group.vecs[i] for i in ids])
 
-        # The all-text-columns group is ALSO written under the legacy ids/text names, so a cache
-        # written here stays readable by any older tooling that expects those array names.
-        # `legacy_fingerprint` names which group is the all-text one; None means there is no
-        # such group (an image-only run), not "use the empty column set".
-        legacy_fp = legacy_fingerprint or self._legacy_fp
-        legacy_group = self._groups.get(legacy_fp) if legacy_fp else None
-        if legacy_group and legacy_group.vecs:
-            ids = list(legacy_group.vecs.keys())
-            save_kwargs["ids"] = np.asarray(ids)
-            save_kwargs["text"] = np.asarray([legacy_group.vecs[i] for i in ids])
-        elif "ids" in self._loaded_legacy and "text" in self._loaded_legacy:
-            # We loaded legacy arrays but did not adopt them -- a fingerprint mismatch, or an
-            # image-only run that has no text columns. Write them back untouched: they are
-            # embeddings someone already paid for, and this save would otherwise be the moment
-            # they are silently dropped.
-            save_kwargs["ids"] = self._loaded_legacy["ids"]
-            save_kwargs["text"] = self._loaded_legacy["text"]
-
         if self._images:
             iids = list(self._images.keys())
             save_kwargs["image_ids"] = np.asarray(iids)
@@ -512,7 +450,6 @@ class EmbeddingCache:
         payload = {
             "embedding_model": self.client.model,
             "column_sets": self._column_sets,
-            "legacy_text_fingerprint": legacy_fp,
             "rows": self._row_costs,
         }
         cost_tmp = self.cost_path.with_suffix(f".json.tmp.{os.getpid()}")

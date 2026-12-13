@@ -24,15 +24,13 @@ __all__ = [
     "column_fingerprint",
     "norm_id",
     "norm_id_series",
-    "truncate_middle",
 ]
 
 # Duplicated from `physical_pipeline/operators/rag.py::_rag_bm25_tokenize` rather than
 # imported: that module does `from palimpzest.constants import Model` at module scope, and this
 # package must stay importable -- and its CLI and the analysis scripts runnable -- without
-# paying for a full palimpzest import. Keep the two byte-identical: both mirror docetl's
-# `operations/sample.py::_sample_top_fts` preprocessing, so BM25 here ranks the way the
-# doc_chunking_topk directive does.
+# paying for a full palimpzest import. Keep the two byte-identical, so the sampler's BM25 ranks
+# rows the way a plan's BM25 retrieval does.
 _BM25_NON_ALNUM = re.compile(r"[^a-z0-9\s]")
 
 
@@ -184,22 +182,3 @@ def norm_id(value: Any) -> str:
 
 def norm_id_series(series: pd.Series) -> pd.Series:
     return series.map(norm_id)
-
-
-def truncate_middle(text: str, allowance: int) -> str:
-    """Keep the head and tail of `text`, labeling how much was dropped.
-
-    Head-and-tail rather than a plain prefix so the reader sees how a document opens *and*
-    whether it ends mid-sentence.
-    """
-    if allowance <= 0 or len(text) <= allowance:
-        return text
-    marker_len = 40  # rough width of the "[N chars omitted]" marker
-    if allowance <= marker_len:
-        return text[:allowance]
-    keep = allowance - marker_len
-    head = (keep * 2) // 3
-    tail = keep - head
-    omitted = len(text) - head - tail
-    tail_part = text[-tail:] if tail else ""
-    return f"{text[:head]} …[{omitted:,} chars omitted]… {tail_part}"

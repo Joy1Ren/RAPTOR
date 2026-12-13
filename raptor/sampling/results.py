@@ -5,8 +5,8 @@ Three artifacts, deliberately separated:
   subset CSV            the actual product -- the rows every candidate plan is scored on.
   sampling_results.json one record per (query, mode): specs, score summaries, costs. Small
                         enough to read, and nested by mode so the three are comparable.
-  rounds/Q{id}_{mode}   full prompts, raw replies, and rendered feedback reports. These run to
-                        100k+ characters and would make the results file unreadable.
+  rounds/Q{id}_{mode}   one-shot's full prompt and raw reply, which would make the results file
+                        unreadable.
 """
 from __future__ import annotations
 
@@ -37,14 +37,12 @@ class CostLedger:
 
     `embedding_rows_sunk` is the crucial distinction: row embeddings are cached per (use case,
     model, column set) and shared across every query of that use case, so a run that reuses
-    them pays nothing. The old sampler reported that sunk total as this run's cost, which made
-    the sampler look orders of magnitude more expensive than it is. `total_paid_now` is the
-    number a mode comparison should use.
+    them pays nothing. Counting that sunk total as this run's cost would make the sampler look
+    orders of magnitude more expensive than it is, so `total_usd_paid_now` is the number a mode
+    comparison should use.
     """
 
     llm: float = 0.0
-    llm_by_round: list[float] = field(default_factory=list)
-    image_describe: float = 0.0
     embedding_query: float = 0.0
     embedding_rows: float = 0.0
     embedding_rows_sunk: float = 0.0
@@ -68,17 +66,13 @@ class CostLedger:
     def to_json(self, mode: str = "") -> dict:
         """The cost lines this mode can actually incur.
 
-        `baseline` makes no LLM call, and only `agentic` runs more than one round or describes
-        images. Emitting those lines everywhere puts zeros in the record that read as "this ran
-        and was free" rather than "this never ran".
+        Only `one-shot` makes an LLM call. Emitting that line for the other modes puts a zero in
+        the record that reads as "this ran and was free" rather than "this never ran".
         """
-        paid = self.llm + self.image_describe + self.embedding_query + self.embedding_rows
+        paid = self.llm + self.embedding_query + self.embedding_rows
         out: dict = {}
-        if mode != "baseline":
+        if mode == "one-shot":
             out["llm_usd"] = round(self.llm, 8)
-        if mode == "agentic":
-            out["llm_usd_by_round"] = [round(x, 8) for x in self.llm_by_round]
-            out["image_describe_usd"] = round(self.image_describe, 8)
         out.update({
             "embedding_query_usd": round(self.embedding_query, 8),
             "embedding_rows_usd": round(self.embedding_rows, 8),
@@ -91,7 +85,7 @@ class CostLedger:
 
     def latency_json(self, mode: str = "") -> dict:
         out = {}
-        if mode != "baseline":
+        if mode == "one-shot":
             out["llm_s"] = round(self.llm_latency, 4)
         out.update({
             "embed_workers": self.embed_workers,
@@ -105,8 +99,7 @@ class CostLedger:
             "embedding_sunk_s": round(self.embedding_sunk_latency, 4),
             "scoring_s": round(self.scoring_latency, 4),
             # Start to end for the whole run, measured. It exceeds the sum of the parts above,
-            # and should: the components do not time cache load/save, LLM retries, image
-            # description, or frame work.
+            # and should: the components do not time cache load/save, LLM retries, or frame work.
             "total_s": round(self.total_wall, 4),
         })
         return out
@@ -114,9 +107,9 @@ class CostLedger:
 
 @dataclass
 class StratumRecord:
-    """What one stratum of a round asked for, and what it retrieved.
+    """What one stratum of the plan asked for, and what it retrieved.
 
-    Every round has at least one. Keeping the per-stratum scores separate is the point of
+    Every scored plan has at least one. Keeping the per-stratum scores separate is the point of
     stratifying: a pooled summary would average away exactly the differences the agent split
     the subset to capture.
     """
@@ -152,15 +145,12 @@ class RoundRecord:
     fill_ids: list[str] = field(default_factory=list)
     llm_cost_usd: float = 0.0
     llm_latency_s: float = 0.0
-    action: str = ""
-    reason: str = ""
 
     def to_json(self, mode: str = "") -> dict:
         """The round's fields that this mode can populate.
 
         Baseline plans nothing, so it has no raw LLM reply, no spec-repair warnings, no parse
-        retries, no filter and no per-round LLM cost; only agentic decides between rounds, so
-        only agentic has an action and a reason for it.
+        retries, no filter and no LLM cost.
         """
         out = asdict(self)
         out["strata"] = [s.to_json(mode) for s in self.strata]
@@ -169,9 +159,6 @@ class RoundRecord:
         if mode == "baseline":
             for key in ("spec_raw", "warnings", "attempts", "llm_cost_usd", "llm_latency_s"):
                 out.pop(key, None)
-        if mode != "agentic":
-            out.pop("action", None)
-            out.pop("reason", None)
         return out
 
 
@@ -183,7 +170,6 @@ class SamplingResult:
     scores_path: pathlib.Path
     mode: str
     rounds: list[RoundRecord] = field(default_factory=list)
-    accepted_round: int = 1
     stop_reason: str = "accepted"
     cost: CostLedger = field(default_factory=CostLedger)
     record: dict = field(default_factory=dict)
@@ -200,7 +186,7 @@ def subset_label(mode: str, subset_id: int | None = None) -> str:
 
 
 def mode_subset_path(path: pathlib.Path | str, mode: str) -> pathlib.Path:
-    """`.../Q6_subset.csv` -> `.../Q6_subset_agentic.csv`: one subset file per sampling mode.
+    """`.../Q6_subset.csv` -> `.../Q6_subset_one-shot.csv`: one subset file per sampling mode.
 
     Modes are compared against each other on the same query, so a single shared filename means
     the last run silently overwrites the subset every earlier mode was scored on.
@@ -256,53 +242,10 @@ def _atomic_write_json(path: pathlib.Path, payload: Any) -> None:
 def merge_results_json(
     path: pathlib.Path, query_id: str, mode: str, record: dict
 ) -> None:
-    """Merge one record into `results[query_id][mode]`, preserving everything else.
-
-    Records written by the previous sampler were stored flat at `results[query_id]`. Those are
-    migrated to `results[query_id]["legacy-topk"]` on first touch rather than overwritten --
-    the runs they describe still happened, and the analysis scripts can still read them.
-    """
-    results: dict = {}
-    if path.exists():
-        try:
-            with open(path) as fh:
-                results = json.load(fh)
-        except Exception:
-            results = {}
-    if not isinstance(results, dict):
-        results = {}
-
-    existing = results.get(str(query_id))
-    if isinstance(existing, dict) and "sampled_ids" in existing:
-        # A flat, pre-nesting record: the modes it could have been written under are gone, so
-        # label it by what the old sampler actually did.
-        existing = {existing.get("sample_method") or "legacy-topk": existing}
-    elif not isinstance(existing, dict):
-        existing = {}
-
-    existing[mode] = record
-    results[str(query_id)] = existing
+    """Merge one record into `results[query_id][mode]`, preserving everything else."""
+    results = json.loads(path.read_text()) if path.exists() else {}
+    results.setdefault(str(query_id), {})[mode] = record
     _atomic_write_json(path, results)
-
-
-def merged_subset_config(path: pathlib.Path, subset_id: int, config: dict) -> dict:
-    """sampling_config.json's contents with `config` merged into `subset_id`'s entry.
-
-    Every subset sharing an id must be drawn the same way, whichever mode built it, so a setting
-    already recorded for the id must agree with this run's. None means this mode does not use
-    the setting (random has no embedding model): it neither conflicts nor overwrites, and a
-    later mode that does use it fills it in.
-    """
-    configs = json.loads(path.read_text()) if path.exists() else {}
-    entry = dict(configs.get(str(subset_id), {}))
-    conflicts = [f"{k}: {entry[k]!r} recorded, {v!r} now" for k, v in config.items()
-                 if v is not None and entry.get(k) is not None and entry[k] != v]
-    if conflicts:
-        raise ValueError(f"subset id {subset_id} in {path} was built with other settings: "
-                         + "; ".join(conflicts))
-    entry.update({k: v for k, v in config.items() if v is not None})
-    configs[str(subset_id)] = entry
-    return dict(sorted(configs.items(), key=lambda kv: int(kv[0])))
 
 
 def write_rounds_trace(path: pathlib.Path, payload: dict) -> None:

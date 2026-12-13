@@ -10,7 +10,7 @@ Two ways to say where things go:
       python -m raptor.sampling.cli \\
         --config benchmarks/SemBench/benchmark.yaml \\
         --use-case ecomm --scale-factor 500 --query-id 11 \\
-        --mode agentic --embedding-model qwen/qwen3-embedding-8b
+        --mode one-shot --embedding-model qwen/qwen3-embedding-8b
 
       python -m benchmarks.run_opt \\
         --config benchmarks/SemBench/benchmark.yaml \\
@@ -20,7 +20,7 @@ Two ways to say where things go:
   benchmark. Nothing downstream will find that subset on its own.
 
 Either way the run writes the subset CSV, the per-row scores CSV, the cost record in
-sampling_results.json, and (for one-shot/agentic) the prompt trace.
+sampling_results.json, and (for one-shot) the prompt trace.
 """
 from __future__ import annotations
 
@@ -34,10 +34,13 @@ from raptor.sampling.constants import (
     DEFAULT_ALPHA,
     DEFAULT_EMBED_WORKERS,
     DEFAULT_EMBEDDING_MODEL,
+    DEFAULT_SAMPLE_SIZE,
+    DEFAULT_SAMPLER_MODEL,
+    DEFAULT_SAMPLER_REASONING_EFFORT,
     MODES,
 )
 from raptor.sampling.data_sampler import DataSampler
-from raptor.sampling.results import mode_subset_path, subset_label
+from raptor.sampling.results import mode_subset_path
 
 
 def _from_benchmark(args, qid, parser) -> dict:
@@ -109,27 +112,33 @@ def main() -> None:
     ap.add_argument("--results", default=None, help="sampling_results.json (only without --config)")
     ap.add_argument("--images", default=None, help="directory of {id}.jpg (only without --config)")
 
-    ap.add_argument("--mode", choices=list(MODES), default="agentic")
+    ap.add_argument("--mode", choices=list(MODES), default="one-shot")
     ap.add_argument("--subset-id", type=int, default=None,
                     help="number this subset among the mode's subsets for the query: 2 writes "
                          "Q{id}_subset_{mode}-2.csv (default: unnumbered)")
     ap.add_argument("--id-col", default="idx")
-    ap.add_argument("--model", default="openai/gpt-5", help="planning LLM (OpenRouter id)")
+    ap.add_argument("--model", default=DEFAULT_SAMPLER_MODEL, help="one-shot planning LLM (OpenRouter id)")
+    ap.add_argument("--reasoning-effort", default=DEFAULT_SAMPLER_REASONING_EFFORT,
+                    help="reasoning effort of the one-shot planning call (default: %(default)s)")
     ap.add_argument("--embedding-model", default=DEFAULT_EMBEDDING_MODEL)
-    ap.add_argument("--sample-size", type=int, required=True,
-                    help="rows to select into the optimization subset")
+    ap.add_argument("--sample-size", type=int, default=DEFAULT_SAMPLE_SIZE,
+                    help="rows to select into the optimization subset (default: %(default)s)")
     ap.add_argument("--alpha", type=float, default=DEFAULT_ALPHA)
     ap.add_argument("--embed-workers", type=int, default=DEFAULT_EMBED_WORKERS,
                     help="concurrent embedding requests (default: %(default)s)")
     ap.add_argument("--no-image-emb", action="store_true")
-    ap.add_argument(
-        "--idx-specification", action="store_true",
-        help=(
-            "let the agent name specific rows to include, by id, in a `preselected_idx` list. "
-            "Those rows enter the subset unscored and the strata allocate k minus their count"
-        ),
-    )
     args = ap.parse_args()
+    sampler = DataSampler(
+        args.mode,
+        args.sample_size,
+        subset_id=args.subset_id,
+        llm_model=args.model,
+        reasoning_effort=args.reasoning_effort,
+        embedding_model=args.embedding_model,
+        alpha=args.alpha,
+        no_image_emb=args.no_image_emb,
+        embed_workers=args.embed_workers,
+    )
     for qid in args.query_id:
         print(f"\n=== query_id {qid}: sampling {args.sample_size} rows in {args.mode} mode ===")
         if args.config:
@@ -160,57 +169,37 @@ def main() -> None:
 
         # Label-suffixed here rather than in the resolution branches above, so the config path and
         # the hand-passed --subset-out get the same treatment.
-        resolved["subset_out_path"] = str(
-            mode_subset_path(resolved["subset_out_path"], subset_label(args.mode, args.subset_id))
-        )
-
-        llm = None
-        if args.mode not in ("baseline", "random"):
-            from raptor.llm_client import RoutedClient
-
-            llm = RoutedClient(args.model, reasoning_effort="medium")
+        sampler.subset_path = mode_subset_path(resolved["subset_out_path"], sampler.subset_label)
+        sampler.cache_dir = resolved["cache_dir"]
+        sampler.results_path = resolved["results_path"]
 
         df = pd.read_csv(resolved["source_csv"], dtype={args.id_col: str})
-        result = DataSampler(
+        result = sampler.sample(
             query_id=qid,
             use_case=args.use_case,
             query_text=resolved["query_text"],
             df=df,
-            mode=args.mode,
-            subset_id=args.subset_id,
-            llm_client=llm,
-            embedding_model=args.embedding_model,
             id_col=args.id_col,
             image_dir=resolved["image_dir"],
             text_cols=resolved["text_cols"],
-            cache_dir=resolved["cache_dir"],
-            subset_out_path=resolved["subset_out_path"],
-            results_path=resolved["results_path"],
-            sample_size=args.sample_size,
-            alpha=args.alpha,
-            no_image_emb=args.no_image_emb,
-            idx_specification=args.idx_specification,
-            embed_workers=args.embed_workers,
-            llm_model=None if llm is None else args.model,
-        ).sample()
+        )
 
         print(f"\nselected {len(result.sampled_ids)} rows ({result.stop_reason}): {result.sampled_ids}")
         for record in result.rounds:
-            # A round with no strata is the agent declining to target anything, which is a real
+            # A plan with no strata is the agent declining to target anything, which is a real
             # outcome rather than a missing spec -- print the decision instead of nothing.
             if not record.strata:
-                print(f"  round {record.round}: no scorer requested — sampled uniformly")
+                print("  no scorer requested — sampled uniformly")
                 continue
             for i, st in enumerate(record.strata, 1):
                 # The recorded spec carries only the components that were actually scored -- an
                 # image-only query has no BM25 -- so print what is there rather than assuming.
                 spec = st.spec
                 cols = spec.get("cols", {})
-                where = f"  round {record.round}"
+                head = f"  alpha={spec.get('alpha')}"
                 if len(record.strata) > 1:
                     name = f" {st.label}" if st.label else ""
-                    where += f" stratum {i}{name} ({st.m} row(s))"
-                head = f"{where}: alpha={spec.get('alpha')}"
+                    head = f"  stratum {i}{name} ({st.m} row(s)): alpha={spec.get('alpha')}"
                 if spec.get("filter"):
                     head += f" filter={spec['filter']!r}"
                 lines = [head]

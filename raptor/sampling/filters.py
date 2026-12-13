@@ -1,8 +1,7 @@
 """Compiling an LLM-written row predicate into a safe callable.
 
-Lifted from `LLM_Sampler._compile_filter` with one change: the compile error is *returned*
-rather than swallowed, because the agentic loop shows it to the model so it can fix the
-expression on the next round.
+A compile error is *returned* rather than swallowed, so it is logged and recorded with the
+round.
 
 Trust model: the expression comes from the LLM and is evaluated with empty `__builtins__`.
 That is the same seam the rest of the codebase already accepts -- `RAPTOR` executes
@@ -43,7 +42,7 @@ def compile_filter(expr: Any) -> tuple[CompiledFilter | None, str | None]:
     """Compile a filter expression. Returns (filter, error).
 
     A null/blank expression is "no filter" -- (None, None), not an error. A malformed one is
-    (None, "<message>"), which the caller records and shows to the agent.
+    (None, "<message>"), which the caller records.
     """
     if expr is None:
         return None, None
