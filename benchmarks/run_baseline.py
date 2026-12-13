@@ -27,6 +27,7 @@ import importlib
 import json
 import os
 import re
+import signal
 import statistics
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
@@ -41,7 +42,7 @@ from benchmarks.external_repo import activate
 from raptor import routing
 from raptor.llm_client import patch_litellm_routing, set_prompt_fill
 from raptor.local_python_executor import LocalPythonExecutor
-from raptor.physical_pipeline import PhysicalPipeline, row_id_str
+from raptor.physical_pipeline import PhysicalPipeline, keys_by_items, number_items, row_id_str
 
 # RAPTOR's default authorized_imports, so baseline plans run in the same sandbox.
 PLAN_AUTHORIZED_IMPORTS = ["json", "palimpzest", "pandas", "numpy"]
@@ -70,6 +71,9 @@ def build_pipeline(code: str, plan_name: str, data_dir: Path, source_csv: str,
         "add_image_data": add_image_data,
         "PhysicalPipeline": PhysicalPipeline,
         "pz": pz,
+        "re": re,
+        "number_items": number_items,
+        "keys_by_items": keys_by_items,
     })
     executor.send_tools({})
     pipeline = executor(code).output
@@ -103,15 +107,20 @@ def run_label(use_case: str, query_id: str, scale_factor, k: int) -> str:
 
 
 def init_worker(external_repo: dict | None) -> None:
+    # Ctrl+C reaches every worker; exit at once. A KeyboardInterrupt would only fail the current
+    # run, and the worker would take the next one.
+    signal.signal(signal.SIGINT, lambda *_: os._exit(130))
     activate(external_repo)
     patch_litellm_routing()
 
 
 def execute_run(benchmark: dict, use_case: str, query_id: str, scale_factor, code: str, k: int,
                 repo_root, runner: str = "baseline", scorings: int | None = None,
-                expose_insight: bool = False) -> dict:
-    """Run the plan once on the full dataset, save its raw output, and score it."""
-    print(f"[baseline] {run_label(use_case, query_id, scale_factor, k)} started", flush=True)
+                expose_insight: bool = False, stem: str | None = None) -> dict:
+    """Run the plan once on the full dataset, save its raw output as raw_results/{stem}_{k}.csv
+    (stem defaults to Q{query_id}), and score it."""
+    stem = stem or f"Q{query_id}"
+    print(f"[{runner}] {run_label(use_case, query_id, scale_factor, k)} started", flush=True)
     dataset_config = benchmark["use_cases"][use_case]["dataset"]
     paths = query_paths(benchmark, use_case, query_id, scale_factor, repo_root, runner)
     data_dir, gt_path = paths["data_dir"], paths["gt_path"]
@@ -136,7 +145,7 @@ def execute_run(benchmark: dict, use_case: str, query_id: str, scale_factor, cod
     results_df = collection.to_df()
     str_cols = results_df.select_dtypes(include="object").columns
     results_df[str_cols] = results_df[str_cols].fillna("")
-    results_df.to_csv(paths["out_dir"] / "raw_results" / f"Q{query_id}_{k}.csv", index=False)
+    results_df.to_csv(paths["out_dir"] / "raw_results" / f"{stem}_{k}.csv", index=False)
 
     # An adapter whose metric is LLM-judged may ask for the same output to be scored several
     # times (BASELINE_SCORINGS), to measure the judge's own variance; quality is then the mean.
@@ -152,7 +161,7 @@ def execute_run(benchmark: dict, use_case: str, query_id: str, scale_factor, cod
     qualities = [s["quality"] for s in scored]
     judge_cost = sum(s["quality_judge_cost"] for s in scored)
     if any(s["details"] for s in scored):
-        details_path = paths["out_dir"] / "raw_results" / f"Q{query_id}_{k}_scorings.json"
+        details_path = paths["out_dir"] / "raw_results" / f"{stem}_{k}_scorings.json"
         details_path.write_text(json.dumps([s["details"] for s in scored], indent=2, default=list))
     return {
         "latency": round(plan_dict.get("latency_s", float("nan")), 4),
