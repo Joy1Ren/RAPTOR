@@ -22,7 +22,7 @@ USE_CASE = "ecomm"
 SCALE_FACTOR = "2000"            # SemBench only; None for other benchmarks
 SAMPLE_METHOD = "one-shot-1"   # subset label: "{method}-{subset id}"
 RUNS = {   # query id: opt runs to top up
-    6: [55]
+    6: [3]
 }
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -30,7 +30,7 @@ RUNS = {   # query id: opt runs to top up
 def top_up(benchmark: dict, repo_root, query_id: int, opt_run: int) -> None:
     use_case_config = benchmark["use_cases"][USE_CASE]
     dataset_config = use_case_config["dataset"]
-    context = build_context(benchmark, runner=f"execute_optimizer_{SAMPLE_METHOD}",
+    context = build_context(benchmark, runner=f"RAPTOR_{SAMPLE_METHOD}",
                             use_case=USE_CASE, scale_factor=SCALE_FACTOR, query_id=query_id,
                             repo_root=repo_root or "")
     results_prefix = format_path(benchmark["results_prefix"], context)

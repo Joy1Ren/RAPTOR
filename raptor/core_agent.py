@@ -3,6 +3,9 @@ one."""
 
 from __future__ import annotations
 
+import contextlib
+import inspect
+import io
 import json
 import os
 import pathlib
@@ -33,7 +36,6 @@ from raptor.step_parsing import _Step, _first_block_only, _parse_step
 from raptor.prompts import (
     _AVAILABLE_MODELS_TEXT,
     _MODEL_CATALOG_FILE,
-    _COST_AWARENESS,
     _PHYSICAL_NONSEMANTIC_OPERATORS,
     _PHYSICAL_SEMANTIC_OPERATORS,
     _SYSTEM_TEMPLATE,
@@ -58,6 +60,33 @@ from raptor.tools import (
 
 # Cheap vision model `explore_images` pictures are described with.
 IMAGE_DESCRIBER_MODEL = "google/gemini-2.5-flash-lite"
+
+
+def _execution_summary(out: dict) -> str:
+    """execute_plan's result in one line: quality, cost and wall-clock time (averaged when a plan
+    runs several times)."""
+    if "aggregate" in out:
+        agg = out["aggregate"]
+        quality, cost, wall = agg["quality_avg"], agg["cost_avg"], agg["latency_wallclock_avg"]
+    else:
+        summary = out["plan_summary"]
+        quality, cost, wall = summary["quality"], summary["cost_usd"], summary["wall_latency_s"]
+    return f"quality {quality:.4f} | cost ${cost:.4f} | wall-clock {wall:.1f} s"
+
+
+def _final_plan_summary(plan_name: str | None, runs: dict, n_runs: int) -> str:
+    """The chosen plan and its full-dataset means of quality, cost and wall-clock time, plus the
+    quality std."""
+    if not runs:
+        return f"Final plan {plan_name}: no full-dataset runs"
+    import pandas as pd
+
+    df = pd.DataFrame(runs.values())
+    return (
+        f"Final plan {plan_name}, mean over {len(runs)}/{n_runs} full-dataset runs: "
+        f"quality {df.quality.mean():.4f} (std {df.quality.std():.4f}) | "
+        f"cost ${df.cost.mean():.4f} | wall-clock {df.latency.mean():.1f} s"
+    )
 
 
 @dataclass
@@ -262,14 +291,13 @@ class RAPTOR:
         max_recover_retries: int = 1,
         context_budget_chars: int = 200_000,
         authorized_imports: list[str] | None = None,
-        verbose: bool = True,
+        verbose: bool = False,
         per_operator_info: bool = True,
         use_checker: bool = True,
         checker_model: str | None = None,
         checker_reasoning_effort: str | None = "high",
         checker_every: int = 3,
         max_checker_vetoes: int = 2,
-        cost_aware_opt: bool = False,
         lower_variance: bool = False,
         executions_per_plan: int = 3,
         image_describer_model: str = IMAGE_DESCRIBER_MODEL,
@@ -291,9 +319,6 @@ class RAPTOR:
         self.checker_reasoning_effort = checker_reasoning_effort
         self.checker_every = checker_every
         self.max_checker_vetoes = max_checker_vetoes
-        # Cost-aware: show spend and dataset sizes so the agent weighs one more plan's cost. Off by
-        # default.
-        self.cost_aware_opt = cost_aware_opt
         self.max_steps = max_steps
         self.max_recover_retries = max_recover_retries
         self.context_budget_chars = context_budget_chars
@@ -316,6 +341,8 @@ class RAPTOR:
         self._optimization_start: float = 0.0
         self.agent_cost_usd: float = 0.0
         self.opt_latency: float = 0.0
+        # Set by the full-dataset evaluation, for the caller to print.
+        self.final_plan_summary: str = ""
         self.execution_cost_usd: float = 0.0
         # The scorer's own LLM spend; tracked, never an optimization cost.
         self.quality_judge_search_cost_usd: float = 0.0
@@ -324,14 +351,6 @@ class RAPTOR:
         self.checker_vetoes: int = 0
         # Opt cost at the end of the previous step, so each step's cost is a delta.
         self._prev_opt_cost: float = 0.0
-        # Each plan's share of the search cost (see `_attribute_plan_costs`).
-        self.plan_search_cost: dict[str, float] = {}
-        self._prev_plan_cost_base: float = 0.0
-        self._step_plans: dict = {}
-        self._step_plans_before: dict = {}
-        self._step_rows_before: int = 0
-        self._subset_n: int = 0
-        self._dataset_n: int = 0
 
     # -- logging -----------------------------------------------------------
     def _log(self, msg: str) -> None:
@@ -343,6 +362,39 @@ class RAPTOR:
         out_dir = self.results_prefix / subdir
         out_dir.mkdir(parents=True, exist_ok=True)
         return out_dir / f"{run_key(query_info['query_id'], query_info.get('runcount'))}{suffix}"
+
+    def _quiet(self):
+        """In quiet mode, swallow stdout (scorer lines, plan-execution prints) inside the block."""
+        return contextlib.nullcontext() if self.verbose else contextlib.redirect_stdout(io.StringIO())
+
+    def _announced(self, name: str, fn):
+        """Quiet-mode progress: one line per tool call; execute_plan's own output is replaced by
+        one line of scores."""
+        signature = inspect.signature(fn)
+
+        def call(*args, **kwargs):
+            try:
+                arguments = signature.bind_partial(*args, **kwargs).arguments
+            except TypeError:
+                arguments = {}
+            plan, op = arguments.get("plan_name"), arguments.get("op_name")
+            detail = {
+                "write_plan": plan, "execute_plan": plan, "get_op_samples": f"{plan} / {op}",
+            }.get(name)
+            print(f"[step {self._current_step} | {run_log.stamp()}] {name}"
+                  + (f": {detail}" if detail else ""), flush=True)
+            if name != "execute_plan":
+                return fn(*args, **kwargs)
+            try:
+                with self._quiet():
+                    out = fn(*args, **kwargs)
+            except Exception as e:
+                print(f"    failed: {type(e).__name__}: {e}", flush=True)
+                raise
+            print(f"    {_execution_summary(out)}", flush=True)
+            return out
+
+        return call
 
     def _save_trajectory_df(self, query_info: dict) -> None:
         """Dump per-step reasoning and assistant responses to CSV."""
@@ -417,7 +469,6 @@ class RAPTOR:
             physical_nonsem_ops="\n".join(f"- {d}" for d in _PHYSICAL_NONSEMANTIC_OPERATORS.values()),
             available_models=_AVAILABLE_MODELS_TEXT,
             max_steps=self.max_steps,
-            cost_awareness=_COST_AWARENESS if self.cost_aware_opt else "",
             final_answer_doc=self.final_answer_doc,
         ), self.per_operator_info), self.lower_variance, self.n_executions)
 
@@ -542,7 +593,7 @@ class RAPTOR:
         # Main-loop sandbox: inspection stores, operator introspection and explore_data, no
         # plan-building helpers.
         variables = {
-            "explore_data": explore_data,
+            "explore_data": explore_data if self.verbose else self._announced("explore_data", explore_data),
             "plans": plans,
             "plan_codes": plan_codes,
             "plan_results": plan_results,
@@ -638,14 +689,13 @@ class RAPTOR:
                 task=task,
                 eval_metric=query_info.get("eval_metric"),
                 verbose=self.verbose,
-                cost_aware=self.cost_aware_opt,
                 lower_variance=self.lower_variance,
                 n_executions=self.n_executions,
                 plan_results_agg=plan_results_agg,
             )
 
         tools = base_tools + [write_plan_tool]
-        executor.send_tools({t.name: t for t in tools})
+        executor.send_tools({t.name: t if self.verbose else self._announced(t.name, t) for t in tools})
 
         system = self._system_prompt(tools, eval_metric=query_info.get("eval_metric"))
         opening = self._opening_message(task, plans, plan_results)
@@ -662,12 +712,6 @@ class RAPTOR:
         self.checker_checks = []
         self.checker_vetoes = 0
         self._prev_opt_cost = 0.0
-        self.plan_search_cost = {}
-        self._prev_plan_cost_base = 0.0
-        self._step_plans, self._step_plans_before, self._step_rows_before = {}, {}, 0
-        # Row counts, not line counts (CUAD text has newlines); scales costs in the budget footer.
-        self._subset_n = len(pd.read_csv(query_info["subset_path"]))
-        self._dataset_n = len(pd.read_csv(query_info["dataset_path"]))
         self._log(f"\n=== system prompt ({len(system)} chars) ===\n{system}\n")
         self._log(f"=== task ===\n{opening}\n")
 
@@ -697,7 +741,6 @@ class RAPTOR:
             "core_agent": {
                 "model": getattr(self.llm, "model", None),
                 "reasoning_effort": getattr(self.llm, "reasoning_effort", None),
-                "cost_aware_opt": self.cost_aware_opt,
                 "per_operator_info": self.per_operator_info,
                 "lower_variance": self.lower_variance,
                 "executions_per_plan": self.n_executions,
@@ -737,55 +780,13 @@ class RAPTOR:
             6,
         )
 
-    def _cost_snapshot(
-        self, ctx: "_RunContext", plan_results: ResultsStore, *, commit: bool = True
-    ) -> dict:
-        """Spend so far and the cost of the step just finished; `commit=False` reads without closing
-        the step."""
+    def _close_step_cost(self, ctx: "_RunContext", plan_results: ResultsStore) -> None:
+        """Record the cost of the step just finished and the spend so far in the trajectory."""
         self._account_costs(plan_results, ctx.quality_evaluator, ctx.checker)
-        self._attribute_plan_costs(plan_results)
         total = self._total_opt_cost()
-        step_cost = total - self._prev_opt_cost
-        if commit:
-            self._prev_opt_cost = total
-            # Recorded even when not cost-aware, so both arms compare step by step.
-            self.trajectory_steps[-1]["step_cost_usd"] = round(step_cost, 6)
-            self.trajectory_steps[-1]["total_opt_cost_usd"] = total
-        return {
-            "total_usd": total, "step_usd": step_cost,
-            "subset_n": self._subset_n, "dataset_n": self._dataset_n,
-            "plan_search_cost": dict(self.plan_search_cost),
-        }
-
-    def _start_step_attribution(self, plans: dict, plan_results: ResultsStore) -> None:
-        """Snapshot plan and execution counts at step start, for `_attribute_plan_costs`."""
-        self._step_plans = plans
-        self._step_plans_before = dict(plans)
-        self._step_rows_before = len(plan_results.rows)
-
-    def _attribute_plan_costs(self, plan_results: ResultsStore) -> None:
-        """Split the core agent and subset-execution spend since the last call evenly over the plans
-        this step wrote or executed. Checker spend is never billed to a plan."""
-        base = self.agent_cost_usd + self.execution_cost_usd
-        delta = base - self._prev_plan_cost_base
-        self._prev_plan_cost_base = base
-        touched = {n for n, e in self._step_plans.items() if self._step_plans_before.get(n) is not e}
-        touched |= {
-            r["plan_name"] for r in plan_results.rows[self._step_rows_before:] if r.get("plan_name")
-        }
-        for name in touched:
-            self.plan_search_cost[name] = self.plan_search_cost.get(name, 0.0) + delta / len(touched)
-
-    def _cost_footer(self, budget: dict) -> str:
-        """The budget line appended to each observation in a cost-aware run."""
-        if not self.cost_aware_opt:
-            return ""
-        return (
-            f"[optimization budget] this step: ${budget['step_usd']:.4f} | "
-            f"total search spend so far: ${budget['total_usd']:.4f} (sunk) | "
-            f"optimization subset: {budget['subset_n']} records | "
-            f"full dataset: {budget['dataset_n']} records"
-        )
+        self.trajectory_steps[-1]["step_cost_usd"] = round(total - self._prev_opt_cost, 6)
+        self.trajectory_steps[-1]["total_opt_cost_usd"] = total
+        self._prev_opt_cost = total
 
     def _observe(self, obs: str, log_prefix: str = "") -> None:
         """Pass one observation to the agent and record it in the trajectory and log."""
@@ -796,19 +797,6 @@ class RAPTOR:
         self._log(
             run_log.header("observation", f"step {self._current_step}") + f"{log_prefix}{shown}"
         )
-
-    def _budget_turn(self, ctx: "_RunContext", plan_results: ResultsStore) -> None:
-        """Close the step with the budget line, after the checker runs, so its spend is billed to
-        this step."""
-        budget = self._cost_snapshot(ctx, plan_results)
-        footer = self._cost_footer(budget)
-        if not footer:
-            return
-        self.messages.append({"role": "user", "content": footer})
-        self.trajectory_steps[-1]["observation"] = (
-            (self.trajectory_steps[-1]["observation"] or "") + "\n\n" + footer
-        )
-        self._log(footer)
 
     # -- main loop ---------------------------------------------------------
     def run(
@@ -950,7 +938,6 @@ class RAPTOR:
             step += 1
             self._current_step = step
             run_log.set_step(step)
-            self._start_step_attribution(plans, plan_results)
             try:
                 raw = self._llm_step(system)
             except Exception as e:  # LLM transport failure
@@ -975,7 +962,7 @@ class RAPTOR:
                 run_log.log_error("parse", e.detail, content=e.raw)
                 obs = self._clip_observation(f"Observation (step {step}): {e.detail}")
                 self._observe(obs, "[parse error] ")
-                self._budget_turn(ctx, plan_results)
+                self._close_step_cost(ctx, plan_results)
                 continue
 
             if parsed.code is None:  # final answer
@@ -992,8 +979,6 @@ class RAPTOR:
                     check = checker.check(
                         reason="final-answer",
                         final_plan=best.get("name") if isinstance(best, dict) else None,
-                        budget=self._cost_snapshot(ctx, plan_results, commit=False)
-                        if self.cost_aware_opt else None,
                     )
                     self.checker_checks = list(checker.checks)
                     if check.underexplored:
@@ -1010,8 +995,7 @@ class RAPTOR:
                             f"{self.max_checker_vetoes}]\n{veto}"
                         )
                         self._log(veto)
-                        # A vetoed step also closes with the budget line.
-                        self._budget_turn(ctx, plan_results)
+                        self._close_step_cost(ctx, plan_results)
                         # Merge after this step's row is written, or the checker's rows take the
                         # [-1] slot.
                         checker_consumed = self._merge_sub_agent_trajectory(
@@ -1020,7 +1004,7 @@ class RAPTOR:
                         continue
 
                 self.opt_latency = time.time()-optimization_start
-                self._cost_snapshot(ctx, plan_results)  # close the step for the record
+                self._close_step_cost(ctx, plan_results)
                 self._log(f"[final answer] {parsed.result}")
                 self.trajectory_steps[-1]["observation"] = f"[final answer] {parsed.result}"
                 return self._finish_run(
@@ -1041,7 +1025,7 @@ class RAPTOR:
                     f"Observation (step {step}): exec failed — {type(e).__name__}: {e}"
                 )
                 self._observe(obs)
-                self._budget_turn(ctx, plan_results)
+                self._close_step_cost(ctx, plan_results)
                 continue
 
             obs = self._format_observation(step, out)
@@ -1056,11 +1040,7 @@ class RAPTOR:
             # Every `checker_every` executions (not steps), run the checker and pass any gap back.
             if checker is not None and len(plan_calls.rows) - checked_plan_rows >= self.checker_every:
                 checked_plan_rows = len(plan_calls.rows)
-                check = checker.check(
-                    reason="periodic",
-                    budget=self._cost_snapshot(ctx, plan_results, commit=False)
-                    if self.cost_aware_opt else None,
-                )
+                check = checker.check(reason="periodic")
                 self.checker_checks = list(checker.checks)
                 if check.underexplored:
                     check_obs = (
@@ -1074,7 +1054,7 @@ class RAPTOR:
                     self._log(check_obs)
 
             # Close the step after the checker, which this step triggered and paid for.
-            self._budget_turn(ctx, plan_results)
+            self._close_step_cost(ctx, plan_results)
 
             # Merge this step's checker rows into the trajectory.
             checker_consumed = self._merge_sub_agent_trajectory(
@@ -1260,7 +1240,8 @@ class RAPTOR:
         elif not query_info.get("run_final_eval", True):
             self._log("[final_eval] run_final_eval=False — skipping the full-dataset evaluation")
         else:
-            outcome = self._full_dataset_runs(best_name, plans, query_info, plan_codes, run_suffix)
+            with self._quiet():
+                outcome = self._full_dataset_runs(best_name, plans, query_info, plan_codes, run_suffix)
             if outcome is not None:
                 runs, metric_type, n_runs = outcome
 
@@ -1270,6 +1251,7 @@ class RAPTOR:
             plan_codes=plan_codes, plan_results=plan_results,
             ground_truth_mode="oracle_subset_ground_truth" if query_info.get("subset_gt_path") else "ground_truth",
         )
+        self.final_plan_summary = _final_plan_summary(best_name, runs, n_runs)
 
     def _full_dataset_runs(
         self,

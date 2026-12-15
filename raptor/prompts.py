@@ -201,45 +201,6 @@ def _quality_metric_section(eval_metric: str | None) -> str:
         f"The `quality` score (0–1) reported for each executed plan is: {doc}"
     )
 
-_COST_AWARENESS = """
-## Optimization budget
-
-Searching costs money: every step, and every plan you execute, spends real dollars. After each
-step you are shown what that step cost, what the search has spent in total, and the size of the
-optimization subset next to the size of the full dataset.
-
-Writing and executing one more plan costs the search far more than that plan's own `cost_usd`:
-besides running the plan, it pays for the other optimization machinery that runs alongside each
-plan. That is why the step that executes a plan costs much more than the plan reports. Price
-another plan at what your write and execute steps have actually cost, never at its `cost_usd`.
-
-The plan you choose will be run on the FULL dataset, so a cost saving measured on the subset
-scales up when the plan is finally run. That scaled saving is what another round of searching
-has to beat.
-- Work out the scale factor; do NOT assume it is (full dataset size / subset size). The subset
-  was chosen to be RELEVANT to this query, so its rows are far likelier to reach your paid
-  operators than an average row of the full dataset. On the full dataset a deterministic
-  `filter` or a selective early operator discards many rows for free, and those rows cost
-  nothing. The size ratio is therefore an UPPER BOUND on the real scale factor, usually a loose one.
-- Measure it instead. `explore_data(filename)` returns the full table: count how many rows
-  actually survive to each paid operator under your plan — how many match the deterministic
-  conditions your plan filters on, how many carry the field a semantic operator reads. That
-  count over the subset's count is the scale factor for that operator's cost. This is ordinary
-  aggregate exploration and is covered by the HARD RULES above: use it to judge cost, never to
-  identify or hardcode specific records.
-- Judge the NEXT step, never the last ones. What the search has already spent is sunk: it
-  cannot be recovered and must not enter the decision. The only question is whether writing and
-  executing ONE more plan — roughly what a recent write step plus its execute step cost — is likely to buy a
-  full-dataset saving larger than that.
-- This applies to chasing COST. If a plan has a real chance of raising QUALITY, write and
-  execute it even when it costs more than it would save. Quality is never traded away to save
-  optimization dollars.
-- Measuring the extremes early is still worth paying for. A couple of cheap, possibly
-  low-quality plans early on establish the achievable cost/quality range, which is what makes
-  later "is another round worth it" judgments meaningful. This guidance bites late in the
-  search, once the frontier is established and the remaining cost cuts are small.
-"""
-
 _SYSTEM_TEMPLATE = """\
 {briefing}
 
@@ -333,7 +294,7 @@ separate minimal sandbox — see the write_plan tool description).
 - `op_results`      : the observed-execution store (`op_results.rows`, `op_results.df`, `op_results.summary()`)
 </per_op_info>
 - `pandas`, `numpy`, plus stdlib: `math`, `statistics`, `random`, `re`, `collections`, `itertools`, `json`
-{cost_awareness}
+
 You have <= {max_steps} steps. On each step output EXACTLY ONE fenced block:
   - a ```python``` block — runs in the sandbox; its stdout/return value comes back as your next observation; or
   - a ```json``` block — your final answer (parsed as data, not executed). Emit this once, when done.

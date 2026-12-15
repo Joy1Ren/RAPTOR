@@ -32,35 +32,6 @@ class ExplorationCheck:
 class ExplorationCheckerAgent:
     """Stateless one-call reviewer; sees only executed plans."""
 
-    _COST_BUDGET = textwrap.dedent("""\
-
-        THE COST OF CONTINUING. Searching is not free: every extra plan the agent writes and executes
-        spends real dollars, and asking for one is asking to spend them. You are shown what the search
-        has spent so far, what each executed plan cost the search to write and execute, the average
-        of those per-plan costs, and the size of the optimization subset next to the full dataset the
-        chosen plan will finally be run on.
-
-        A plan's search cost is far larger than its own cost_usd: writing and executing a plan also
-        pays for the other optimization machinery that runs alongside it. The average per-plan search
-        cost is the price of one more plan — never price it at a plan's cost_usd.
-
-        Weigh only the NEXT plan. Money already spent is sunk — it is a reason neither to continue nor
-        to stop. Compare the price of one more plan against the saving your suggestion would
-        plausibly produce ON THE FULL DATASET.
-
-        Do not scale that saving by (full dataset size / subset size). The subset was chosen to be
-        RELEVANT to this query, so its rows reach the paid operators far more often than an average
-        full-dataset row does, and on the full dataset a deterministic filter discards many rows for
-        free. The size ratio is an upper bound on the real scale factor, usually a loose one; the agent
-        can measure the true one against the full dataset, you cannot. Treat a saving that only looks
-        worthwhile at the upper bound as not established.
-
-        This weighing applies to suggestions that chase COST. A suggestion with a real chance of
-        raising QUALITY is worth making even when it costs more than it saves. And early in a search,
-        measuring the cheap and expensive extremes is worth its price even if neither plan wins — that
-        is what establishes the range every later judgment is made against.
-        """)
-
     _SYSTEM_TEMPLATE = textwrap.dedent("""\
         You review how thoroughly a query-optimization search has explored its options.
 
@@ -106,7 +77,7 @@ class ExplorationCheckerAgent:
         the search is near done, and only a clearly promising move justifies another plan.
         Concluding requires understanding the bottleneck and having tried the optimizations that
         could plausibly address it.
-        {cost_budget}
+
         THE SPACE THAT EXISTS. Below are the operators and models the agent is allowed to use.
         This is NOT a list of optimizations to recommend, and the agent has it already — it is
         here only so you can tell which choices are POSSIBLE, so that you never propose something
@@ -220,7 +191,6 @@ class ExplorationCheckerAgent:
         eval_metric: str | None = None,
         verbose: bool = True,
         context_budget_chars: int = 80_000,
-        cost_aware: bool = False,
         lower_variance: bool = False,
         n_executions: int = 1,
         plan_results_agg: ResultsStore | None = None,
@@ -233,7 +203,6 @@ class ExplorationCheckerAgent:
         self.verbose = verbose
         self.context_budget_chars = context_budget_chars
         # Formatted once per instance: a second .format() pass would eat the `{{...}}` escapes.
-        self.cost_aware = cost_aware
         # Lower-variance run: one aggregate row per plan, plus its individual executions.
         self.lower_variance = lower_variance
         self.n_executions = n_executions
@@ -241,7 +210,6 @@ class ExplorationCheckerAgent:
         self._system = _lower_variance_text(self._SYSTEM_TEMPLATE.format(
             operator_catalog=_OPERATOR_CATALOG_BRIEF.rstrip(),
             model_catalog=_AVAILABLE_MODELS_TEXT.strip(),
-            cost_budget=self._COST_BUDGET if cost_aware else "",
         ), lower_variance, n_executions)
 
         self.cost_usd: float = 0.0
@@ -255,12 +223,11 @@ class ExplorationCheckerAgent:
             print(msg)
 
     # -- public entry point ------------------------------------------------
-    def check(self, *, reason: str, budget: dict | None = None,
-              final_plan: str | None = None) -> ExplorationCheck:
+    def check(self, *, reason: str, final_plan: str | None = None) -> ExplorationCheck:
         """Ask for one verdict. Never raises: a failure returns 'not underexplored'."""
         n_executed = len(self._executed_rows())
         try:
-            result = self._check(reason=reason, budget=budget, final_plan=final_plan)
+            result = self._check(reason=reason, final_plan=final_plan)
         except Exception as e:
             self._log(f"[explore-check] failed ({reason}): {type(e).__name__}: {e}")
             run_log.log_error(
@@ -279,14 +246,13 @@ class ExplorationCheckerAgent:
         })
         return result
 
-    def _check(self, *, reason: str, budget: dict | None = None,
-               final_plan: str | None = None) -> ExplorationCheck:
+    def _check(self, *, reason: str, final_plan: str | None = None) -> ExplorationCheck:
         if not self._executed_rows():
             # Nothing has been measured yet, so there is nothing to judge coverage of.
             self._log(f"[explore-check] skipped ({reason}): no executed plans yet")
             return ExplorationCheck(False, "")
 
-        msgs: list[dict] = [{"role": "user", "content": self._build_context(reason, budget, final_plan)}]
+        msgs: list[dict] = [{"role": "user", "content": self._build_context(reason, final_plan)}]
         # One reprompt for a missing json block; beyond that, the check is inconclusive.
         for attempt in (1, 2):
             raw, reasoning = self._llm_step(msgs)
@@ -440,7 +406,7 @@ class ExplorationCheckerAgent:
             f"(std {f(agg.get('latency_wallclock_std'), '.3f')})",
         ]
 
-    def _plan_block(self, row: dict, search_cost: float | None = None) -> str:
+    def _plan_block(self, row: dict) -> str:
         name = row.get("plan_name", "?")
         if self.lower_variance:
             # The plan's executions are the last n_executions rows under its name.
@@ -469,44 +435,17 @@ class ExplorationCheckerAgent:
             *self._op_lines(name, executions),
             f"optimizations (recorded by the plan-writing agent):\n{self._fmt_optimizations(optimizations)}",
             *measured,
-            *([f"search cost to write + execute this plan: ${search_cost:.4f} "
-               "(includes its cost_usd plus the other optimization costs of writing and executing it)"]
-              if search_cost is not None else []),
         ])
 
-    @staticmethod
-    def _budget_section(budget: dict | None, plan_costs: list[float]) -> str:
-        """Spend so far and the average cost of one more plan, for cost-aware runs."""
-        if not budget:
-            return ""
-        return "\n".join([
-            "=== Search spend ===",
-            f"spent on the search so far: ${budget['total_usd']:.4f} "
-            "(sunk — a reason neither to continue nor to stop)",
-            *([f"average search cost of one plan (write + execute; per-plan figures are in each "
-               f"plan block below): ${sum(plan_costs) / len(plan_costs):.4f} "
-               "(what one more plan will cost)"] if plan_costs else []),
-            f"optimization subset: {budget['subset_n']} records; "
-            f"full dataset: {budget['dataset_n']} records",
-        ])
-
-    def _build_context(self, reason: str, budget: dict | None = None,
-                       final_plan: str | None = None) -> str:
+    def _build_context(self, reason: str, final_plan: str | None = None) -> str:
         """`final_plan`: at a final-answer check, the plan the agent wants to submit."""
         rows = self._executed_rows()
-        costs = (budget or {}).get("plan_search_cost") or {}
-        block = lambda r: self._plan_block(r, costs.get(r.get("plan_name")))
         parts = [
             f"=== Exploration review (trigger: {reason}{f' {final_plan}' if final_plan else ''}) ===",
             f"The query being answered:\n{self.task}",
-            "\n\n".join(
-                s for s in (_quality_metric_section(self.eval_metric),
-                            self._budget_section(
-                                budget, [costs[r["plan_name"]] for r in rows if r.get("plan_name") in costs]
-                            )) if s
-            ),
+            _quality_metric_section(self.eval_metric),
             f"Executed plans so far ({len(rows)}), in execution order:",
-            "\n\n".join(block(r) for r in rows),
+            "\n\n".join(self._plan_block(r) for r in rows),
             "Judge whether the search has understood what limits quality and tried the optimizations "
             "that could plausibly address it, including ones no plan has tried yet. "
             "Reply with exactly one ```json``` block.",
@@ -515,7 +454,7 @@ class ExplorationCheckerAgent:
         if len(context) > self.context_budget_chars:
             # Drop the oldest plan blocks first; the recent ones matter most.
             keep = self.context_budget_chars - len(parts[0]) - len(parts[1]) - len(parts[2]) - 500
-            blocks = [block(r) for r in rows]
+            blocks = [self._plan_block(r) for r in rows]
             kept: list[str] = []
             for block in reversed(blocks):
                 if keep - len(block) < 0:

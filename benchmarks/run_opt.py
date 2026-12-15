@@ -89,7 +89,7 @@ def main() -> None:
         required=True,
         help=(
             "runner name: the last segment of results_prefix, and the axis you compare across "
-            "(e.g. execute_optimizer_one-shot-1, execute_optimizer_random-1)"
+            "(e.g. RAPTOR_one-shot-1, RAPTOR_random-1)"
         ),
     )
     # Only benchmarks with a scale-factor axis (SemBench) need this.
@@ -194,16 +194,6 @@ def main() -> None:
         ),
     )
     parser.add_argument(
-        "--cost-aware-opt",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help=(
-            "show the agent and the exploration checker what the search is spending, plus the "
-            "optimization subset and full dataset sizes, and tell them to weigh the cost of "
-            "one more plan against the full-dataset saving it would buy. Off by default."
-        ),
-    )
-    parser.add_argument(
         "--lower-variance",
         action="store_true",
         help=(
@@ -303,13 +293,12 @@ def main() -> None:
             oracle = None
 
     agent = RAPTOR(
-        llm, max_steps=MAX_STEPS, verbose=True,
+        llm, max_steps=MAX_STEPS,
         agent_dir=args.agent_type, results_prefix=results_prefix,
         use_case=args.use_case,
         per_operator_info=not args.no_per_operator_info,
         use_checker=args.use_exploration_checker, checker_model=args.exploration_checker_model,
         checker_reasoning_effort=CHECKER_REASONING_EFFORT, checker_every=CHECKER_EVERY,
-        cost_aware_opt=args.cost_aware_opt,
         lower_variance=args.lower_variance, executions_per_plan=EXECUTIONS_PER_PLAN,
         image_describer_model=args.image_describer_model,
     )
@@ -340,7 +329,7 @@ def main() -> None:
     answers = json.loads(final_answer_path.read_text()) if final_answer_path.exists() else {}
     answers[str(args.runcount or 0)] = answer
     final_answer_path.write_text(json.dumps(answers, indent=2))
-    print(f"Final answer written to {final_answer_path}")
+    print(f"Final answer written to {final_answer_path}\n{agent.final_plan_summary}")
 
 
 if __name__ == "__main__":
