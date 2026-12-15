@@ -74,11 +74,11 @@ def _execution_summary(out: dict) -> str:
     return f"quality {quality:.4f} | cost ${cost:.4f} | wall-clock {wall:.1f} s"
 
 
-def _final_plan_summary(plan_name: str | None, runs: dict, n_runs: int) -> str:
+def _final_plan_summary(plan_name: str | None, runs: dict, n_runs: int, skipped: str | None) -> str:
     """The chosen plan and its full-dataset means of quality, cost and wall-clock time, plus the
     quality std."""
     if not runs:
-        return f"Final plan {plan_name}: no full-dataset runs"
+        return f"Final plan {plan_name}: no full-dataset runs ({skipped or f'0/{n_runs} succeeded'})"
     import pandas as pd
 
     df = pd.DataFrame(runs.values())
@@ -1230,19 +1230,23 @@ class RAPTOR:
         runcount = query_info.get("runcount")
         run_suffix = run_key(query_id, runcount)
 
-        runs, metric_type, n_runs = {}, "unknown", 0
+        runs, metric_type, n_runs, skipped = {}, "unknown", 0, None
         best_name = final_answer.get("best_plan", {}).get("name") if isinstance(final_answer, dict) else None
         if not best_name or best_name not in plans:
             self._log(
                 f"[final_eval] plan {best_name!r} not in plans — recording the search, "
                 "with no full-dataset evaluation"
             )
+            skipped = "not a written plan"
         elif not query_info.get("run_final_eval", True):
             self._log("[final_eval] run_final_eval=False — skipping the full-dataset evaluation")
+            skipped = "final eval off"
         else:
             with self._quiet():
                 outcome = self._full_dataset_runs(best_name, plans, query_info, plan_codes, run_suffix)
-            if outcome is not None:
+            if outcome is None:
+                skipped = "no ground truth or quality evaluator"
+            else:
                 runs, metric_type, n_runs = outcome
 
         self._write_final_eval_metrics(
@@ -1251,7 +1255,7 @@ class RAPTOR:
             plan_codes=plan_codes, plan_results=plan_results,
             ground_truth_mode="oracle_subset_ground_truth" if query_info.get("subset_gt_path") else "ground_truth",
         )
-        self.final_plan_summary = _final_plan_summary(best_name, runs, n_runs)
+        self.final_plan_summary = _final_plan_summary(best_name, runs, n_runs, skipped)
 
     def _full_dataset_runs(
         self,
