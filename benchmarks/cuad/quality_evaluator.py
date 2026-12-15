@@ -1,5 +1,4 @@
-"""CUAD adapter for plan-quality evaluation. The query id picks the evaluator; every query reads
-its own ground_truth/Q{id}_gt.csv (ground_truth/cleaning/per_query_gt.py)."""
+"""CUAD adapter for plan-quality evaluation; the query id picks the evaluator."""
 from __future__ import annotations
 
 import json
@@ -18,19 +17,15 @@ from benchmarks.cuad.scoring import predictions_from_wide, score_cuad
 from benchmarks.scoring.identification import score_returned_set
 from raptor.plan_quality_evaluator import PlanQualityEvaluator
 
-# The document identifier, on every frame this module produces or consumes. The dataset CSVs
-# carry "idx"; normalize_eval_df maps that back to the real source filename under this column.
+# The document identifier; normalize_eval_df maps the dataset's idx back to the source filename.
 FILENAME_COL = "filename"
-# cuad_gt.csv keys rows by the CUADv1 title, which is the source filename without ".txt". Only
-# that suffix may be stripped: a CUAD filename has dots inside it ("EX-10.27_Affiliate Agreement"),
-# so Path(...).stem would cut it in the wrong place.
+# cuad_gt.csv keys rows by the filename minus ".txt"; Path.stem would cut at inner dots.
 _TXT_SUFFIX = re.compile(r"\.txt$", re.I)
 
 
 def normalize_eval_df(df: pd.DataFrame, *_ignored) -> pd.DataFrame:
-    """Attach the real source filename, which the plan never sees, so its rows can be joined to
-    the ground truth. A plan's input/output carries only 'idx', so it cannot copy a filename into
-    the "Document Name" answer; the plan's own columns are kept as they are."""
+    """Attach the real source filename, which the plan never sees, so rows join to the ground
+    truth."""
     if df.empty or FILENAME_COL in df.columns or "idx" not in df.columns:
         return df
     mapping = json.loads(IDX_TO_NAME_JSON.read_text())
@@ -53,18 +48,15 @@ def _evaluate(
     ground_truth_path: str | Path,
     population_path: str | Path,
 ) -> dict:
-    """score_cuad's full metrics dict for a plan's output, over population_path -- the dataset
-    the plan ran over, not its output, so a contract the plan dropped is charged as an empty
-    prediction rather than vanishing from the measurement. {} when the output has no idx column
-    to tie a row to a contract."""
+    """score_cuad's metrics for a plan's output over population_path, so a dropped contract counts
+    as an empty prediction. {} without an idx column."""
     if not plan_output_df.empty and "idx" not in plan_output_df.columns:
         return {}
     return score_cuad(predictions_from_wide(plan_output_df), population_path, ground_truth_path)
 
 
 class ExtractionQualityEvaluator(PlanQualityEvaluator):
-    """Query 1's evaluator: scores against CUAD's annotations (Q1_gt.csv, master_clauses.csv's
-    rows)."""
+    """Query 1's evaluator: scores against CUAD's annotations."""
 
     def __init__(
         self,
@@ -73,8 +65,7 @@ class ExtractionQualityEvaluator(PlanQualityEvaluator):
         subset_path: str | Path | None = None,
         **_ignored,
     ) -> None:
-        # `**_ignored` absorbs the keywords the engine passes to every adapter's constructor
-        # that this one has no use for -- `use_case` and `scale_factor`.
+        # Absorbs the engine's `use_case` and `scale_factor` keywords.
         ground_truth_path = Path(ground_truth_path)
         super().__init__(
             query_id=query_id,
@@ -84,8 +75,8 @@ class ExtractionQualityEvaluator(PlanQualityEvaluator):
         )
 
     def has_ground_truth(self, ground_truth_df, ground_truth_path) -> bool:
-        """CUAD scores from the ground-truth file, so this checks the file; a header-only file
-        counts as missing."""
+        """Checks the ground-truth file, which score_cuad reads; a header-only file counts as
+        missing."""
         if not ground_truth_path or not Path(ground_truth_path).exists():
             return False
         try:
@@ -99,10 +90,8 @@ class ExtractionQualityEvaluator(PlanQualityEvaluator):
         path.write_text(json.dumps(predictions_from_wide(plan_output_df), indent=2))
 
     def score_plan(self, plan_output_df, ground_truth_df, ground_truth_path, population_path) -> float:
-        """Score a plan's clause extractions: score_cuad's avg_f1.
-
-        `ground_truth_df` is unused -- score_cuad reads the ground truth from a FILE.
-        """
+        """Score a plan's clause extractions: score_cuad's avg_f1, read from the ground-truth
+        file."""
         if not ground_truth_path:
             raise ValueError("CUAD scoring needs a ground_truth_path (benchmark.yaml's ground_truth_path)")
         metrics = _evaluate(plan_output_df, ground_truth_path, population_path)
@@ -122,8 +111,7 @@ REASON_COL = "reason"
 
 
 def _first_column(df: pd.DataFrame, preferred: str) -> str | None:
-    """`preferred` if the plan used that name, else its single other column -- a plan may name its
-    reason column something of its own."""
+    """`preferred` if the plan used that name, else its single other column."""
     if preferred in df.columns:
         return preferred
     candidates = [c for c in df.columns if c not in {"idx", FILENAME_COL}]
@@ -136,13 +124,8 @@ def _gold_rows(ground_truth_path: str | Path) -> pd.DataFrame:
 
 def score_identification(query, plan_output_df: pd.DataFrame, ground_truth_path: str | Path,
                         population_path: str | Path | None = None) -> dict:
-    """F1 over the contracts a plan returned, against the set in Q{id}_gt.csv, which lists the
-    contracts that qualify. A contract whose ground truth cannot settle the query (cuad_gt.csv's
-    `unusable`) counts neither way: returning it is not a false positive.
-
-    Where that file has a span column, a returned contract that qualifies is a hit only if the
-    plan's reason matches the span (token Jaccard above SPAN_THRESHOLD); otherwise it is a miss,
-    counted against recall only."""
+    """F1 over the returned contracts against Q{id}_gt.csv; with spans, a hit also needs a matching
+    reason."""
     gold = _gold_rows(ground_truth_path)
     judgeable = set(_population_keys(population_path)) if population_path else set(gold[NAME_COL])
     judgeable -= _ungradable(query)
@@ -207,9 +190,7 @@ class IdentificationQualityEvaluator(PlanQualityEvaluator):
             query_id=query_id,
             subset_path=subset_path,
             normalize_df=normalize_eval_df,
-            # benchmark.yaml names the per-query file and the runner passes it; the default is
-            # the same file, so constructing an evaluator without one (a standalone script, a
-            # test) still scores against this query's own ground truth.
+            # Defaults to this query's own ground-truth file.
             ground_truth_path=(
                 Path(ground_truth_path) if ground_truth_path
                 else per_query_ground_truth(int(query_id))

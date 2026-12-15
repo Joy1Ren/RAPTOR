@@ -1,12 +1,4 @@
-"""Build the 140 documents the sustainability queries run on, and keep the source labels apart.
-
-MOAR's 140 sustainability documents (its test 100 + train 40 splits, joined in
-dataset/source/sustainability.json) carry each document's labels next to its text (document_category, economic_activity, company_name). A plan that sees them can copy the answer, so
-the dataset CSV keeps only `document` and `idx`, and the labels go to
-ground_truth/llm_grading/original_labels.csv. idx is the source dataset's own id.
-
-    python -m benchmarks.sustainability.prepare_sustainability_data
-"""
+"""Build the sustainability dataset and ground truth from MOAR's data."""
 from __future__ import annotations
 
 import argparse

@@ -1,7 +1,4 @@
-# Baseline plans for Summary of a Haystack: one sem_agg reading every document, with SummHay's prompt
-# as its instruction (benchmark.yaml's task prompt minus its placeholder note and output spec).
-# Run with benchmarks/run_baseline.py. Keyed by use case, then query id.
-#
+# Hand-written baseline plans, one per query (benchmarks/run_baseline.py).
 # Every LLM operator uses gpt-6-luna.
 
 news1:

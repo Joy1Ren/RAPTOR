@@ -164,11 +164,7 @@ Emit the JSON block and nothing else."""
 
 
 def spec_system(sample_size: int) -> str:
-    """SPEC_SYSTEM with the subset size filled in.
-
-    The allocation constraint has to name a real number -- "the m values must sum to 10" is a
-    rule a model can check itself against, while "must sum to k" is one it can only guess at.
-    """
+    """SPEC_SYSTEM with the subset size filled in."""
     return SPEC_SYSTEM.replace("{k}", str(sample_size))
 
 
@@ -191,12 +187,7 @@ def schema_block(df: pd.DataFrame, id_col: str, *, has_images: bool) -> str:
 def preview_block(
     df: pd.DataFrame, *, n_rows: int = PREVIEW_ROWS, cell_chars: int = PREVIEW_CELL_CHARS
 ) -> str:
-    """The first `n_rows` rows, one `column: value` line each, every cell capped.
-
-    One line per column rather than a single truncated `str(row.to_dict())`: on a wide table
-    the dict form spends its whole budget on the first two or three columns and silently drops
-    the rest, which is exactly the information needed to choose columns.
-    """
+    """The first `n_rows` rows, one capped `column: value` line each."""
     chunks = []
     for pos, (_, row) in enumerate(df.head(n_rows).iterrows(), start=1):
         lines = [f"row {pos}:"]

@@ -1,23 +1,13 @@
 name: SemBench
 quality_adapter: benchmarks.SemBench.quality_evaluator
 
-# SemBench is used in place, never vendored. It ships no packaging metadata, and its modules
-# import each other as top-level packages (scenario, evaluator, runner) rooted at src/.
 external_repo:
   env_var: SEMBENCH_ROOT
   default: ../SemBench
   python_path: src
 
-# Everything a run writes lands under this prefix, inside this repo -- never in the SemBench
-# checkout. The runner owns the layout below it (trajectory/, metrics/, final_answer/, ...).
-# Shared, runner-independent artifacts sit beside {runner}, not under it (see _sampling/).
 results_prefix: "{results_dir}/SemBench/{use_case}/sf_{scale_factor}/q{query_id}/{runner}"
-# The embedding cache sits above the scale factor: row vectors are keyed by (use case, model,
-# column set) and reused across every query and scale factor of that use case.
 sampling_dir: "{results_dir}/SemBench/{use_case}/_sampling"
-# The per-query sampling record, which IS scale-factor specific (different scale factors are
-# different row populations). Templated here rather than derived in code so a benchmark
-# without a scale-factor axis, like CUAD, can point somewhere that makes sense for it.
 sampling_results_path: "{results_dir}/SemBench/{use_case}/sf_{scale_factor}/_sampling/sampling_results.json"
 
 use_cases:
@@ -91,8 +81,6 @@ use_cases:
     dataset:
       directory: "{benchmark_dir}/dataset/ecomm/sf_{scale_factor}"
       source_csv: "styles_details_{scale_factor}_Q{query_id}.csv"
-      # The column that uniquely identifies a row: what the sampler keys the datasubset on,
-      # and what image files are named by (<image_subdir>/<id_col>.jpg).
       id_col: idx
       image_subdir: images
     subset_path: "{benchmark_dir}/datasubset_opt/ecomm/sf_{scale_factor}/Q{query_id}_subset.csv"

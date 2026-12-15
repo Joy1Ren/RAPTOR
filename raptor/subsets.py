@@ -1,5 +1,4 @@
-"""Optimization subsets on disk: a subset file under benchmarks/*/datasubset_opt/ stores only the
-dataset's id column, so it stays small enough to track in git. load_subset rebuilds its rows."""
+"""Optimization subsets store only the dataset's id column; load_subset rebuilds their rows."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,8 +7,8 @@ import pandas as pd
 
 
 def load_subset(subset_path: str | Path, dataset: pd.DataFrame) -> pd.DataFrame:
-    """The subset's rows, in the subset's order, taken from `dataset`, the full table it was drawn
-    from (written by sampling.results.write_subset). A file holding whole rows is returned as is."""
+    """The subset's rows, in its order, from `dataset`, the table it was drawn from. A file holding
+    whole rows is returned as is."""
     subset = pd.read_csv(subset_path)
     if len(subset.columns) > 1:
         return subset

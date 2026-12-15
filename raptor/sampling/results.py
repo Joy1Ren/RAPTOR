@@ -1,13 +1,5 @@
-"""What a sampling run produces: the subset CSV, the results record, and the round trace.
-
-Three artifacts, deliberately separated:
-
-  subset CSV            the actual product -- the rows every candidate plan is scored on.
-  sampling_results.json one record per (query, mode): specs, score summaries, costs. Small
-                        enough to read, and nested by mode so the three are comparable.
-  rounds/Q{id}_{mode}   one-shot's full prompt and raw reply, which would make the results file
-                        unreadable.
-"""
+"""Writes a sampling run's outputs: the subset CSV, its sampling_results.json record, and the
+one-shot prompt trace."""
 from __future__ import annotations
 
 import json
@@ -33,14 +25,7 @@ __all__ = [
 
 @dataclass
 class CostLedger:
-    """Every dollar the sampler spends, split by what it was spent on.
-
-    `embedding_rows_sunk` is the crucial distinction: row embeddings are cached per (use case,
-    model, column set) and shared across every query of that use case, so a run that reuses
-    them pays nothing. Counting that sunk total as this run's cost would make the sampler look
-    orders of magnitude more expensive than it is, so `total_usd_paid_now` is the number a mode
-    comparison should use.
-    """
+    """The sampler's spend by kind; `total_usd_paid_now` leaves out reused row embeddings."""
 
     llm: float = 0.0
     embedding_query: float = 0.0
@@ -50,10 +35,8 @@ class CostLedger:
     n_row_embeddings_reused: int = 0
 
     llm_latency: float = 0.0
-    # `embedding_latency` is the SUM of per-call service times (what a serial run would have
-    # spent); `embedding_wall` is elapsed wall clock. With N embedding workers the two diverge
-    # by roughly N, so both are kept and `embed_workers` is recorded alongside -- neither
-    # number is comparable across runs without the concurrency that produced it.
+    # `embedding_latency` sums per-call times; `embedding_wall` is elapsed. They differ by about
+    # `embed_workers`, recorded alongside.
     embedding_latency: float = 0.0
     embedding_wall: float = 0.0
     # Serial time the cache saved: what the reused vectors took when first computed.
@@ -64,11 +47,6 @@ class CostLedger:
     embed_workers: int = 1
 
     def to_json(self, mode: str = "") -> dict:
-        """The cost lines this mode can actually incur.
-
-        Only `one-shot` makes an LLM call. Emitting that line for the other modes puts a zero in
-        the record that reads as "this ran and was free" rather than "this never ran".
-        """
         paid = self.llm + self.embedding_query + self.embedding_rows
         out: dict = {}
         if mode == "one-shot":
@@ -89,17 +67,13 @@ class CostLedger:
             out["llm_s"] = round(self.llm_latency, 4)
         out.update({
             "embed_workers": self.embed_workers,
-            # Elapsed vs. summed per-call time. At embed_workers=1 the two coincide; at N they
-            # differ by roughly N, which is the point of recording the worker count with them.
             "embedding_wallclock_s": round(self.embedding_wall, 4),
             "embedding_iterative_s": round(self.embedding_latency, 4),
-            # What a cold, serial run would have spent = iterative + sunk. On a warm cache
-            # `iterative` collapses to the query embeddings alone, so without this the record
-            # shows no trace of the row-embedding work the cache skipped.
+            # Cold serial cost = iterative + sunk, so a warm-cache record still shows the skipped
+            # work.
             "embedding_sunk_s": round(self.embedding_sunk_latency, 4),
             "scoring_s": round(self.scoring_latency, 4),
-            # Start to end for the whole run, measured. It exceeds the sum of the parts above,
-            # and should: the components do not time cache load/save, LLM retries, or frame work.
+            # Exceeds the sum of the parts, which miss cache I/O, LLM retries and frame work.
             "total_s": round(self.total_wall, 4),
         })
         return out
@@ -107,12 +81,8 @@ class CostLedger:
 
 @dataclass
 class StratumRecord:
-    """What one stratum of the plan asked for, and what it retrieved.
-
-    Every scored plan has at least one. Keeping the per-stratum scores separate is the point of
-    stratifying: a pooled summary would average away exactly the differences the agent split
-    the subset to capture.
-    """
+    """What one stratum of the plan asked for and retrieved, kept per stratum so pooling does not
+    average away differences."""
 
     m: int
     spec: dict
@@ -139,19 +109,13 @@ class RoundRecord:
     warnings: list[str] = field(default_factory=list)
     attempts: int = 1
     chosen_ids: list[str] = field(default_factory=list)
-    # Rows no stratum selected, drawn uniformly to top the subset up to k. They belong to the
-    # plan rather than to any one stratum, so they are recorded here instead of being
-    # attributed to whichever stratum happened to run last.
+    # Uniform top-up rows; they belong to the plan, not to a stratum.
     fill_ids: list[str] = field(default_factory=list)
     llm_cost_usd: float = 0.0
     llm_latency_s: float = 0.0
 
     def to_json(self, mode: str = "") -> dict:
-        """The round's fields that this mode can populate.
-
-        Baseline plans nothing, so it has no raw LLM reply, no spec-repair warnings, no parse
-        retries, no filter and no LLM cost.
-        """
+        """The round's fields this mode can populate (baseline has no LLM fields)."""
         out = asdict(self)
         out["strata"] = [s.to_json(mode) for s in self.strata]
         if not self.fill_ids:
@@ -179,18 +143,13 @@ class SamplingResult:
 
 
 def subset_label(mode: str, subset_id: int | None = None) -> str:
-    """`one-shot` -> `one-shot-2`: names one subset, since a mode can build several per query.
-
-    Without a subset_id the label is the bare mode, the name every subset had before ids."""
+    """`one-shot` -> `one-shot-2`: names one of a mode's subsets for a query; without an id, the
+    bare mode."""
     return mode if subset_id is None else f"{mode}-{subset_id}"
 
 
 def mode_subset_path(path: pathlib.Path | str, mode: str) -> pathlib.Path:
-    """`.../Q6_subset.csv` -> `.../Q6_subset_one-shot.csv`: one subset file per sampling mode.
-
-    Modes are compared against each other on the same query, so a single shared filename means
-    the last run silently overwrites the subset every earlier mode was scored on.
-    """
+    """`Q6_subset.csv` -> `Q6_subset_one-shot.csv`: one subset file per mode."""
     p = pathlib.Path(path)
     return p.with_name(f"{p.stem}_{mode}{p.suffix}")
 
@@ -198,8 +157,7 @@ def mode_subset_path(path: pathlib.Path | str, mode: str) -> pathlib.Path:
 def write_subset(
     df: pd.DataFrame, id_col: str, sampled_ids: list[str], out_path: pathlib.Path
 ) -> None:
-    """Write the sampled ids, in selection order, to the benchmark's subset path: the id column
-    only, since raptor.subsets.load_subset rebuilds the rows from the dataset."""
+    """Write the sampled ids, in selection order, to the subset path (id column only)."""
     order = {rid: pos for pos, rid in enumerate(sampled_ids)}
     subset = df[df[id_col].isin(set(order))].copy()
     subset = (
@@ -213,13 +171,7 @@ def write_subset(
 
 
 def write_scores_csv(path: pathlib.Path, frames: list[pd.DataFrame]) -> None:
-    """One row per scored row per round: every subscore, its normalized form, and the total.
-
-    Kept out of the results JSON deliberately -- this is thousands of rows per query, and it is
-    meant to be read with pandas, not by eye. The scalar hyperparameters (mode, alpha, the spec
-    strings) are repeated on every row so the file stands on its own in an analysis notebook
-    without having to be joined back to sampling_results.json.
-    """
+    """Write every scored row of every round to one CSV."""
     if not frames:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -227,11 +179,6 @@ def write_scores_csv(path: pathlib.Path, frames: list[pd.DataFrame]) -> None:
 
 
 def _atomic_write_json(path: pathlib.Path, payload: Any) -> None:
-    """Write via a pid-suffixed temp file plus os.replace.
-
-    Queries of one use case are often run in parallel and share this file; a plain open-write
-    leaves a truncated file visible to a concurrent reader and loses the loser's record.
-    """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f"{path.suffix}.tmp.{os.getpid()}")
     with open(tmp, "w") as fh:

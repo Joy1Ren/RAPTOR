@@ -1,44 +1,5 @@
-"""Build a clean CUAD ground-truth CSV: one row per contract, two columns per category.
-
-Spans and the Yes/No answers come from CUADv1.json, the SQuAD-format CUAD release, whose spans
-are verbatim substrings of the contract. CUADv1.json carries no normalized answers, so the
-"-Answer" strings of the eight answer categories are read from CUAD's master_clauses.csv and parsed into JSON.
-
-Columns of cuad_gt.csv:
-  name                  CUADv1 title
-  unusable              {category: why its ground truth cannot be graded for this contract}, empty
-                        for most rows. Skip a category for a contract listed here. The key
-                        "number_parties" disqualifies only the count, not the Parties spans
-  {category}            JSON list of the verbatim spans, in document order
-  {category} Answer     "Yes" / "No" for the clause categories, otherwise JSON:
-    Document Name       "MARKETING AFFILIATE AGREEMENT"
-    Parties             {"number_parties": 2, "parties": ["Birch First Global Investments Inc.",
-                        "Mount Knowledge Holdings Inc."]}; number_parties is null when one answer
-                        entry covers several parties (see the issues file). Grade names against the
-                        Parties spans, which hold each name and each defined term separately
-    Agreement / Effective / Expiration Date
-                        [{"month": "05", "day": "08", "year": "2014"}]; a "?" is a digit left
-                        blank or redacted in the contract ("year": "19??"), so grade only the
-                        parts that are known. Expiration Date may hold the item "perpetual", and
-                        Effective Date the item "relative" (the contract ties it to an event such
-                        as execution or a closing rather than to a calendar date)
-    Renewal Term        [{"renewals": 1 | 2 | "unlimited", "length": 1, "unit": "years"}] or
-                        ["perpetual"]; "successive" in CUAD means "unlimited". A few answers give
-                        the renewal's end date instead, and hold a date item
-    Notice Period To Terminate Renewal
-                        [{"length": 30, "unit": "days"}]
-    Governing Law       ["Ontario"] -- the most specific place named, so a model answering
-                        "Ontario, Canada" or "Republic of Kazakhstan" still contains it; a list when
-                        the contract names several. A law that is not a place is "non-place"
-  An empty list means the contract has no answer for that category. A value the contract states
-  but the filing blacks out is "redacted" -- a valid answer, not a gap: the clause was found and
-  its value is withheld. Date digits blacked out or left blank are "?" ("year": "19??").
-
-cuad_gt_issues.csv lists every (contract, category) whose ground truth cannot be checked cleanly
-against the contract text, one row per issue. See ISSUE_CODES.
-
-    python -m benchmarks.cuad.ground_truth.cleaning.clean_cuad_gt
-"""
+"""Build cuad_gt.csv (spans and parsed answers per category, one row per contract) and
+cuad_gt_issues.csv from CUADv1.json and master_clauses.csv."""
 from __future__ import annotations
 
 import csv
@@ -61,17 +22,13 @@ DATE_CATEGORIES = ["Agreement Date", "Effective Date", "Expiration Date"]
 ANSWER_CATEGORIES = ["Document Name", "Parties", *DATE_CATEGORIES, "Renewal Term",
                      "Notice Period to Terminate Renewal", "Governing Law"]
 
-# The contract states the value but the filing blacks it out ("[***]", "[]"). Recorded as an
-# answer of its own: finding the clause and reporting that its value is withheld is correct.
+# Value blacked out in the filing ("[***]", "[]"); reporting it as withheld is correct.
 REDACTED = "redacted"
-# A governing law that is not a place at all: "the state in which the breach occurs", a statute.
-# Judge these on the spans only.
+# A governing law that is not a place (e.g. a statute); judged on the spans only.
 NON_PLACE = "non-place"
-# The contract sets the date by an event (execution, a closing) or by a term running from one,
-# rather than stating a calendar date. Answering "relative" is correct; no arithmetic is wanted.
+# Date set by an event, or by a term running from one; "relative" is correct.
 RELATIVE = "relative"
-# The contract has the clause but states no length or date for it ("the parties may negotiate an
-# extension", "until Acceptance of all Deliverables"). Answering "unspecified" is correct.
+# Clause present but no length or date stated; "unspecified" is correct.
 UNSPECIFIED = "unspecified"
 
 ISSUE_CODES = {
@@ -92,8 +49,7 @@ ISSUE_CODES = {
     "questionable": "the annotation looks wrong on reading the span (see FLAGS)",
 }
 
-# Issues that leave a category's ground truth unusable for that contract, and why. Everything
-# else in the issues file is a note, not a disqualification.
+# Issues that make a category's ground truth unusable for a contract; other issues are notes.
 UNUSABLE_ISSUES = {
     "answer_without_span": "CUAD gives an answer but highlights no supporting text",
     "span_without_answer": "CUAD highlights text but gives no answer",
@@ -119,8 +75,7 @@ UNUSABLE = {
     ("MANUFACTURERSSERVICESLTD_06_05_2000-EX-10.14-OUTSOURCING AGREEMENT", "Renewal Term"):
         "the filing holds two agreements with different renewal terms (12 months, and 6 months for "
         "the Attachment), so one answer cannot cover it",
-    # Renewal counts the span does not settle: how many times it renews cannot be read off the
-    # text, so no answer to "unlimited or once" is gradable.
+    # How many times it renews is not readable from the span, so not gradable.
     ("AMERICANPHYSICIANSCAPITALINC_03_31_2003-EX-10.26-AGENCY AGREEMENT", "Renewal Term"):
         "\"subject to any automatic renewal or extension for one year as required by law\" does not "
         "say how many times it renews",
@@ -141,10 +96,8 @@ UNUSABLE = {
         "no parties annotated: neither spans nor an answer",
 }
 
-# Answers their own span plainly contradicts: a date written out in the span, or a date the span
-# states and the answer left blank. Only such clear errors are corrected -- an answer that is
-# merely oddly formatted or debatable is kept as CUAD wrote it and reported in the issues file.
-# Keyed by (CUADv1 title, category); the value replaces the master_clauses.csv answer.
+# Answers their own span clearly contradicts, keyed by (CUADv1 title, category); the value
+# replaces the master_clauses.csv answer. Debatable answers are kept and reported instead.
 OVERRIDES = {
     # The span is "May 25th, 2018"; the raw answer has 5/25/08.
     ("PAXMEDICA,INC_07_02_2020-EX-10.12-Master Service Agreement", "Agreement Date"): "5/25/18",
@@ -258,8 +211,7 @@ FLAGS = {
         "the span names court venues (Massachusetts or the Netherlands), not a governing law",
 }
 
-# Expirations whose term length is blacked out in the filing ("an initial term of ****"), or left
-# blank ("through and until _______"), rather than tied to an event.
+# Expiration term lengths blacked out ("****") or left blank in the filing.
 REDACTED_EXPIRATIONS = {
     "KitovPharmaLtd_20190326_20-F_EX-4.15_11584449_EX-4.15_Manufacturing Agreement",
     "ParatekPharmaceuticalsInc_20170505_10-KA_EX-10.29_10323872_EX-10.29_Outsourcing Agreement",
@@ -271,8 +223,7 @@ REDACTED_EXPIRATIONS = {
     "StaarSurgicalCompany_20180801_10-Q_EX-10.37_11289449_EX-10.37_Distributor Agreement",
 }
 
-# Expiration terms the span's own wording gives, where reading the first duration in the span gets
-# it wrong. Checked one by one against the span text.
+# Expiration terms where the span's first duration is not the term; checked by hand.
 EXPIRATION_TERMS = {
     # "the Term shall be for one hundred eighty days (180) ... unless [approval fails], in which
     # case the Term will be 3 years"
@@ -290,10 +241,8 @@ EXPIRATION_TERMS = {
         UNSPECIFIED,   # "the longer of the first anniversary ... or the duration of the [other] Agreement"
 }
 
-# Contracts whose effective date is an event, not a calendar date: execution or the last
-# signature, a closing, an approval, conditions precedent, an acceptance. Their answer is
-# ["relative"]; where annotators resolved the event to a date, that date is dropped, since the
-# contract itself does not state one. The prompt tells the model to answer "relative" for these.
+# Effective dates set by an event (signature, closing, approval): the answer is ["relative"],
+# and any date the annotators resolved is dropped.
 RELATIVE_EFFECTIVE_DATES = {
     "LIMEENERGYCO_09_09_1999-EX-10-DISTRIBUTOR AGREEMENT",
     "CerenceInc_20191002_8-K_EX-10.4_11827494_EX-10.4_Intellectual Property Agreement",
@@ -343,8 +292,7 @@ US_STATES = {
     "Pennsylvania", "Rhode Island", "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah",
     "Vermont", "Virginia", "Washington", "West Virginia", "Wisconsin", "Wyoming",
 }
-# Countries the raw answers name, so a "Region, Country" answer can be told from two US states
-# ("Delaware, Illinois").
+# Countries in the raw answers, to tell "Region, Country" from two US states.
 COUNTRIES = {
     "United States", "United Kingdom", "Canada", "China", "Germany", "Kazakhstan", "South Africa",
     "Israel", "Japan", "Netherlands", "India", "Switzerland", "Taiwan", "Italy", "Spain", "Colombia",
@@ -385,8 +333,8 @@ class Issues:
 
 
 def _file_key(filename: str) -> str:
-    """Join key for a CUADv1 title and a master_clauses.csv Filename: the csv writes "&" and "'"
-    where the json has "_", and a few csv names carry a stray ".PDF'" or trailing "-"."""
+    """Join key for a CUADv1 title and a master_clauses.csv Filename, which spell some characters
+    differently."""
     stem = re.sub(r"(\.pdf'?)+$", "", filename.strip(), flags=re.I)
     return re.sub(r"[^A-Z0-9]", "", stem.upper())
 
@@ -453,8 +401,7 @@ def _unit(match: re.Match) -> str:
 
 
 def _split_durations(raw: str) -> list[str]:
-    """Durations are listed with ";", but a few answers use "," ("4 years, 6 months") or "/"
-    ("180 days / 6 months"). Dates keep their slashes."""
+    """Split a duration answer on ";", "," or " / "; dates keep their slashes."""
     parts = []
     for part in re.split(r"[;,]", raw):
         parts += [part] if DATE_RE.fullmatch(part.strip()) else part.split("/")
@@ -491,9 +438,7 @@ def parse_notice(raw: str) -> list:
 
 # -- governing law ----------------------------------------------------------------
 def _place(text: str) -> str:
-    """The most specific place the answer names: "Beijing" from "Beijing", "Ontario" from
-    "Ontario, Canada", "Kazakhstan" from "Republic of Kazakhstan". A model naming the country as
-    well ("Beijing, China") still contains it."""
+    """The most specific place the answer names ("Ontario" from "Ontario, Canada")."""
     text = PLACE_PREFIX_RE.sub("", text.strip()).strip()
     return LAW_TYPOS.get(text, text)
 
@@ -526,7 +471,8 @@ def _similarity(a: str, b: str) -> float:
 
 
 def _respell(word: str, like: str) -> str:
-    """`word`, taken from a span, wearing the case and trailing punctuation of the answer's `like`."""
+    """`word`, taken from a span, wearing the case and trailing punctuation of the answer's
+    `like`."""
     word = re.sub(r"^[^\w&]+|[^\w&]+$", "", word)
     if like.isupper():
         word = word.upper()
@@ -536,14 +482,7 @@ def _respell(word: str, like: str) -> str:
 
 
 def _fix_typos(text: str, spans: list[str], contract_words: set[str]) -> str:
-    """Replace the words of `text` that the contract never uses with their spelling in the Parties
-    spans ("Mount Kowledge" -> "Mount Knowledge", "Phototronics" -> "Photronics").
-
-    A word the contract does use is never touched, so the defined term "Marathon Parties" is not
-    "corrected" to the span "Marathon Partners". Two passes: first word-for-word against the one
-    span `text` resembles, which can correct even a short word from its position ("LCC" -> "LLC");
-    then, for words still unknown to the contract, against the span vocabulary as a whole, which
-    reaches the words of an entry that names two parties at once ("Phototronics and DNP")."""
+    """Respell words the contract never uses, from the Parties spans."""
     if not spans or all(_key(w) in contract_words for w in text.split()):
         return text
     words = text.split()
@@ -564,9 +503,8 @@ def _fix_typos(text: str, spans: list[str], contract_words: set[str]) -> str:
         if len(_key(word)) < 5 or _key(word) in contract_words:
             continue
         match = max(vocabulary, key=lambda w: _similarity(word, w), default=None)
-        # A typo is a word of the same shape, misspelled. One word containing the other is
-        # something else -- a run-on ("VerticalNet,Inc"), a truncation ("Concepts" vs the
-        # OCR-broken span "Concep"), a longer name -- and is left alone.
+        # A typo has the same shape; one word containing the other (run-on, truncation) is left
+        # alone.
         if match and _similarity(word, match) >= 0.8 and abs(len(_key(word)) - len(_key(match))) <= 3 \
                 and _key(word) not in _key(match) and _key(match) not in _key(word):
             words[i] = _respell(match, word)
@@ -578,14 +516,9 @@ def _in_spans(text: str, spans: list[str]) -> bool:
 
 
 def _count_is_unclear(parties: list[dict], spans: list[str]) -> str:
-    """Whether an entry packs several parties into one, so the count cannot be read off the answer.
-
-    Either it names two companies at once ("WYZZ, Inc. and WYZZ Licensee, Inc.") or it is the
-    contract's collective for parties listed separately ("Phototronics and DNP", the
-    "Shareholders"). The entry stays; only the count is reported as unreadable."""
+    """Whether an entry names several parties at once, so the count is unreadable."""
     for party in parties:
-        # Two legal suffixes with a name's worth of words between them: "WYZZ, Inc. and WYZZ
-        # Licensee, Inc.". Adjacent suffixes are one company: "Nanjing Tuniu Technology Co., Ltd."
+        # Two legal suffixes with a name between them are two companies; adjacent suffixes are one.
         if any(_key(party["name"]) == _key(s) for s in spans):  # one span, so one party
             continue
         suffixes = list(LEGAL_SUFFIX_RE.finditer(party["name"]))
@@ -594,8 +527,7 @@ def _count_is_unclear(parties: list[dict], spans: list[str]) -> str:
             if (len(between.split()) >= 3 and re.search(r"\band\b|&|,|/", between)
                     and not ANOTHER_NAME_RE.search(between)):
                 return f'names more than one party: {party["name"]}'
-        # The contract's collective for parties the answer also lists separately: "Phototronics
-        # and DNP", the "Shareholders".
+        # A collective name for parties also listed separately ("the Shareholders").
         others = {_key(t) for p in parties if p is not party for t in [p["name"], *p["aliases"]]}
         pieces = [p.strip() for p in re.split(r"\band\b|&", party["name"]) if p.strip()]
         if len(pieces) >= 2 and all(_key(p) in others for p in pieces):
@@ -622,8 +554,7 @@ def parse_parties(raw: str, spans: list[str], contract: str, name: str, issues: 
             party = party.rstrip(") ").strip()
         aliases = [a.strip(" ,.") for a in aliases]
         is_party_word = [re.fullmatch(r"(the |a )?part(y|ies)", a.lower()) is not None for a in aliases]
-        # The collective entries: 'Vericel and MediWound (individually as a "Party" and collectively
-        # as the "Parties")', 'Each of the foregoing parties is referred to herein as a "Party" ...'
+        # Collective entries ('... collectively as the "Parties"').
         if (not set(party.lower().split()) - {"and", "or", "together", "with", "the"}
                 or (aliases and all(is_party_word)) or COLLECTIVE_RE.search(party)):
             continue
@@ -641,9 +572,8 @@ def parse_parties(raw: str, spans: list[str], contract: str, name: str, issues: 
     unclear = _count_is_unclear(parties, spans)
     if unclear:
         issues.add(name, "Parties", "number_parties_unclear", unclear)
-    # Only the count and the names are kept. CUAD's names carry the annotators' own wording, so
-    # grade a model's names against the Parties spans instead of against this list; the defined
-    # terms ("Company", "MA") are in those spans too, and are not repeated here.
+    # Only the count and names are kept; grade names against the Parties spans, which hold the
+    # defined terms.
     return {"number_parties": None if unclear else len(parties), "parties": [p["name"] for p in parties]}
 
 
@@ -681,8 +611,9 @@ def _check_answer(category: str, answer, spans: list[str], name: str, issues: Is
         issues.add(name, category, "multiple_values", json.dumps(answer))
         lengths = {_length_in_days(i) for i in items if isinstance(i, dict) and "length" in i}
         dates = {json.dumps(i) for i in items if isinstance(i, dict) and "year" in i}
-        # Two ways of writing one period ("180 days / 6 months") are both right, and a renewal may
-        # genuinely run 5 years then 2; but one notice period or one date cannot be two values.
+        # Two spellings of one period are fine, as is a multi-stage renewal; one notice period or
+        # date
+        # cannot have two values.
         if len(dates) > 1 or (category != "Renewal Term" and len(lengths - {None}) > 1):
             issues.add(name, category, "different_values", json.dumps(answer))
     if category in DATE_CATEGORIES and spans:
@@ -726,8 +657,7 @@ def _term_number(digits: str, word: str, parenthesised: str) -> int | None:
 
 
 def _term_in_spans(spans: list[str]) -> dict | None:
-    """The term length the spans state: "a term of ten years", "the fifth (5th) anniversary of the
-    Effective Date". A length that a notice period owns ("90 days prior to") is skipped."""
+    """The term length the spans state, skipping lengths that belong to a notice period."""
     text = " ".join(" ".join(s.split()) for s in spans)
     notices = {m.group(1, 2, 3) for m in TERM_NOTICE_RE.finditer(text)}
     for m in TERM_RE.finditer(text):
@@ -763,10 +693,9 @@ def _months(term: dict) -> int | None:
 
 def _relative_expiration(answer: list, spans: list[str], start: dict | None, name: str,
                          issues: Issues) -> list:
-    """An expiration date the contract does not state -- because the annotators added the initial
-    term to the start date, or because the term ends on an event -- becomes the term itself
-    ({"length": 5, "unit": "years"}), never a computed date. Two independent readings have to
-    agree: the length the span writes, and the length CUAD's own computed date implies."""
+    """An expiration date the contract does not state becomes the term itself ({"length": 5, "unit":
+    "years"}), never a computed date. The span's length and the one CUAD's date implies must
+    agree."""
     out: list = []
     for item in answer:
         if item == RELATIVE:  # CUAD gave no date at all: the term is whatever the span states

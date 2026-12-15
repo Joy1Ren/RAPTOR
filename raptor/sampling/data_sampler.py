@@ -1,20 +1,4 @@
-"""`DataSampler`: build the optimization subset for one query.
-
-Two modes share one scoring core (see `scoring.py` for the formula); a third bypasses it:
-
-  baseline           the raw query text against every column, scored by BM25 + embedding
-                     cosine. No LLM call at all.
-  one-shot           one LLM call writes the retrieval spec, which is then scored once.
-  random             no LLM call, no scoring: a seeded uniform draw of `sample_size` rows,
-                     straight out of `_random_ids`. The no-signal floor the others are
-                     measured against.
-
-A `DataSampler` holds only the sampling settings; `sample()` takes the query and its table, so
-one sampler can be handed to `RAPTOR` and reused across queries.
-
-Any failure -- transport, parse, scoring -- raises, and no subset is written: a random subset
-saved under an LLM mode's label would be compared as if that mode had produced it.
-"""
+"""`DataSampler`: builds the optimization subset for one query."""
 from __future__ import annotations
 
 import pathlib
@@ -85,8 +69,7 @@ class StratumScore:
     outside: list[str]
 
 
-# One reprompt: the contract is a single fenced block, and a model that misses it once usually
-# gets it when told. Beyond that, fail rather than keep paying for retries.
+# One reprompt for a missing fence or bad JSON; beyond that, fail rather than pay for retries.
 _PARSE_ATTEMPTS = 2
 
 
@@ -109,19 +92,12 @@ class DataSampler:
         results_path: str | pathlib.Path | None = None,
         verbose: bool = True,
     ) -> None:
-        """Sampling settings only; the query and its table are passed to `sample()`.
-
-        `subset_path`, `cache_dir` and `results_path` say where the subset CSV, the embedding
-        cache and sampling_results.json go. Any left unset is placed under the `out_dir` given
-        to `sample()`.
-        """
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
 
         self.mode = mode
         self.sample_size = sample_size
-        # Names this subset among the several one mode can build for a query; its record,
-        # trace, and scores are keyed by it so a later subset does not overwrite them.
+        # Names this subset among a query's subsets, so its outputs are not overwritten.
         self.subset_id = subset_id
         self.subset_label = subset_label(mode, subset_id)
         self.llm_model = llm_model
@@ -130,8 +106,7 @@ class DataSampler:
         self.alpha = alpha
         self.no_image_emb = no_image_emb
         self.embed_workers = max(1, int(embed_workers))
-        # Each subset id draws with its own seed, or every random subset of a query would be the
-        # same rows. Id 1 keeps the base seed, so it matches the unnumbered subsets built before ids.
+        # A seed per subset id, so a query's random subsets differ; id 1 keeps the base seed.
         self.seed = seed if subset_id is None else seed + subset_id - 1
         self.subset_path = subset_path
         self.cache_dir = cache_dir
@@ -155,13 +130,7 @@ class DataSampler:
             self._log_spec(st.spec)
 
     def _log_spec(self, spec: SamplingSpec) -> None:
-        """Print the retrieval spec the plan will score with.
-
-        Only for one-shot: baseline's spec is always the raw query over every column, so
-        echoing it says nothing the mode name has not already said. Components the spec leaves
-        empty are shown as `(unused)` rather than omitted, so the log distinguishes "the agent
-        chose not to use BM25" from "the log forgot to mention it".
-        """
+        """Print the one-shot spec, marking unused components."""
         if self.mode == "baseline":
             return
         on = set(spec.scored_components())
@@ -210,8 +179,7 @@ class DataSampler:
         self.query_text = query_text
         self.id_col = id_col
 
-        # Never mutate the caller's frame; ids are normalized once, here, so every downstream
-        # lookup (cache keys included) agrees on what an id string looks like.
+        # Copy the frame and normalize ids once, so every lookup (cache keys included) agrees.
         self.df = df.copy().reset_index(drop=True)
         self.df[id_col] = norm_id_series(self.df[id_col])
         if self.df[id_col].duplicated().any():
@@ -240,8 +208,7 @@ class DataSampler:
             from raptor.llm_client import RoutedClient
 
             self.llm_client = RoutedClient(self.llm_model, reasoning_effort=self.reasoning_effort)
-        # random never scores, so it never embeds -- and the embedding client reads its API key
-        # at construction, which would demand OPENROUTER_API_KEY for a mode that makes no request.
+        # random never embeds, so it needs no embedding API key.
         self.cache = None
         if self.mode != "random":
             self.cache = EmbeddingCache(
@@ -272,12 +239,7 @@ class DataSampler:
         return str(content or ""), cost, latency
 
     def _ask_for_object(self, system: str, user: str, *, label: str) -> tuple[dict | None, int, float, float]:
-        """One bounded ask for a single fenced JSON object. Returns (payload, attempts, cost, latency).
-
-        Reprompts only for structural failures -- a missing fence or malformed JSON. Anything
-        the object merely gets *wrong* is repaired by `validate_spec` instead, since a repair
-        costs nothing and another round trip does.
-        """
+        """Ask for one fenced JSON object, reprompting only on a missing fence or bad JSON."""
         self._messages.append({"role": "user", "content": user})
         total_cost = 0.0
         total_latency = 0.0
@@ -305,9 +267,7 @@ class DataSampler:
     def _score(self, spec: SamplingSpec) -> tuple[ScoredPool, dict, list[str]]:
         """Score one spec. Returns (pool, filter_info, ids_outside_filter)."""
         t0 = time.time()
-        # Embedding happens inside this method, so its wall time has to come back out of the
-        # scoring figure -- otherwise it lands in both `embedding_wallclock_s` and `scoring_s` and
-        # `total_s` reports roughly twice the real duration.
+        # Embedding time is taken out of scoring_s, so it is not counted twice.
         embed_wall_before = self.cache.embed_wall
         flt, compile_error = compile_filter(spec.filter)
         if compile_error:
@@ -316,8 +276,8 @@ class DataSampler:
         pool_df = self.df[mask]
         outside = [str(x) for x in self.df.loc[~mask, self.id_col]]
         if pool_df.empty:
-            # Nothing survived, so there is nothing to rank. Keep the filter recorded and let
-            # the caller fill the whole subset from outside it.
+            # Nothing passed the filter: keep it recorded; the caller fills the subset from outside
+            # it.
             pool_df = self.df.iloc[0:0]
         filter_info = {
             "expr": spec.filter,
@@ -368,8 +328,7 @@ class DataSampler:
             if use_image:
                 self.cache.ensure_images(ids, self.image_dir)
                 dense_parts.append(cosine_scores(query_vec, self.cache.image_matrix(ids)))
-        # Mean, not sum: a row with no image should not be pushed to the bottom by a phantom
-        # zero simply because the other rows have one.
+        # Mean, not sum, so a row without an image is not penalized.
         if dense_parts:
             dense_raw = np.mean(np.vstack(dense_parts), axis=0)
             if np.any(dense_raw != 0.0):
@@ -399,13 +358,7 @@ class DataSampler:
     def _score_plan(
         self, strata: list[Stratum]
     ) -> tuple[list[StratumScore], list[str], list[str]]:
-        """Score every stratum and take its top-m. Returns (per-stratum, chosen, filled).
-
-        Strata draw in order, each skipping rows an earlier one already claimed, so the subset
-        holds `sum(m)` distinct rows rather than letting two overlapping ideas both spend their
-        allocation on the same row. A stratum that cannot fill its m from what is left simply
-        contributes fewer, and the shortfall is made up once at the end by `_fill`.
-        """
+        """Score each stratum and take its top m, skipping rows earlier strata took."""
         scored: list[StratumScore] = []
         chosen: list[str] = []
         for st in strata:
@@ -416,8 +369,7 @@ class DataSampler:
                 StratumScore(stratum=st, pool=pool, filter_info=filter_info,
                              chosen=picked, outside=list(outside))
             )
-        # Only rows outside EVERY stratum's filter are candidates for topping up: a row one
-        # stratum filtered out may be exactly what another was ranking.
+        # Top up only from rows outside every stratum's filter.
         outside_all = [
             rid for rid in dict.fromkeys(r for ss in scored for r in ss.outside)
             if all(rid in set(ss.outside) for ss in scored)
@@ -427,13 +379,7 @@ class DataSampler:
         return scored, topped_up, topped_up[n_ranked:]
 
     def _fill(self, chosen: list[str], outside: Sequence[str]) -> list[str]:
-        """Top the selection up to `sample_size` with a seeded draw from the unscored rows.
-
-        Reached when a filter leaves fewer than k rows. The filter is kept rather than
-        discarded -- its survivors are exactly the rows it was written to find -- and the
-        remaining slots are filled uniformly so the subset is never short. A short subset
-        would silently change what downstream quality scoring compares.
-        """
+        """Top the selection up to `sample_size` with a seeded draw from the unscored rows."""
         if len(chosen) >= self.sample_size:
             return chosen[: self.sample_size]
         picked = set(chosen)
@@ -467,31 +413,24 @@ class DataSampler:
         text_cols: list[str] | None = None,
         out_dir: str | pathlib.Path | None = None,
     ) -> SamplingResult:
-        """Select `sample_size` rows of `df` for `query_text` and write the subset CSV.
-
-        `image_dir` holds `{id}.jpg` for an image query; `text_cols=[]` marks an image-only one.
-        `out_dir` is where any output path left unset on the sampler goes.
-        """
+        """Select `sample_size` rows of `df` for `query_text` and write the subset CSV."""
         self._setup(
             query_id=query_id, use_case=use_case, query_text=query_text, df=df,
             id_col=id_col, image_dir=image_dir, text_cols=text_cols, out_dir=out_dir,
         )
-        # Start-to-end wall clock for the whole run. Measured rather than summed from the
-        # component timers: those miss cache load/save, retries, filtering and frame work, so
-        # their sum is a lower bound on how long this actually took.
+        # Measured end to end; the component timers miss cache I/O, retries and filtering.
         run_start = time.time()
         sampled, rounds, stop_reason = self._run()
         if not sampled:
             raise RuntimeError(f"Q{self.query_id} [{self.mode}] selected no rows")
 
-        # random never constructs a cache (see _setup): nothing was embedded, so the cost/
-        # latency fields stay at CostLedger's zero defaults, which is the accurate answer.
+        # random builds no cache, so its embedding cost and latency stay zero.
         if self.cache is not None:
             try:
                 self.cache.save()
             except Exception as e:
-                # Printed regardless of `verbose`: a cache that silently fails to persist means
-                # every later query re-pays for embeddings it should have reused.
+                # Printed regardless of `verbose`: a cache that fails to save makes later queries
+                # re-pay.
                 print(
                     f"[sampling] WARNING: could not persist the embedding cache at "
                     f"{self.cache.emb_path} ({type(e).__name__}: {e}). The next run will re-embed."
@@ -515,8 +454,7 @@ class DataSampler:
             "schema_version": RESULTS_SCHEMA_VERSION,
             "use_case": self.use_case,
             "embedding_model": self.embedding_model,
-            # Which model planned the retrieval, and at what effort. Only one-shot has one, so
-            # elsewhere the keys would be nulls standing in for a step that never happened.
+            # Only one-shot has a planning model.
             **({"sampler_llm_model": self.llm_model,
                 "sampler_reasoning_effort": self.reasoning_effort}
                if self.mode == "one-shot" else {}),
@@ -562,8 +500,7 @@ class DataSampler:
     def _run(self) -> tuple[list[str], list[RoundRecord], str]:
         self._log(f"Starting sampling on mode {self.mode}")
         if self.mode == "random":
-            # No LLM, no BM25/embedding scoring, no strata: literally a seeded uniform draw.
-            # `rounds` stays empty -- nothing here is a round of anything.
+            # A seeded uniform draw: no LLM, scoring or rounds.
             return self._random_ids(), [], "accepted"
 
         strata = [
@@ -638,13 +575,7 @@ class DataSampler:
     def _scores_frame(
         self, index: int, plan: list["StratumScore"]
     ) -> pd.DataFrame:
-        """Every scored row of one round, per stratum, with raw and normalized components.
-
-        One block per stratum, since each scores the same pool differently -- a single pooled
-        table would have no way to say which spec produced a given score. Ordered by stratum
-        then rank so the file opens on the rows that were actually selected. The spec is
-        repeated on each row rather than referenced, so the CSV stands alone in a notebook.
-        """
+        """Every scored row of one round, per stratum, with raw and normalized scores."""
         frames: list[pd.DataFrame] = []
         for si, ss in enumerate(plan, 1):
             pool, spec, chosen = ss.pool, ss.stratum.spec, ss.chosen
@@ -697,8 +628,7 @@ class DataSampler:
             if i is None:
                 out.append({"id": rid, "source": "fill"})
                 continue
-            # Same rule as the summary: a subscore from a component that never ran is a
-            # structural zero, not a measurement of this row.
+            # A component that never ran gives a structural zero, not a measurement.
             entry = {"id": rid, "total": round(float(pool.total[i]), 6)}
             if "bm25" in configured or "keyphrase" in configured:
                 entry["sparse"] = round(float(pool.sparse[i]), 6)

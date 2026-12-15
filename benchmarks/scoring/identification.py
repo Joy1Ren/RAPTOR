@@ -1,11 +1,3 @@
-"""F1 over the set of documents a plan returns, for queries a plan answers by dropping the
-documents that do not qualify.
-
-A returned document that qualifies is a hit. Where the query also asks for a quote, it is a hit
-only if the quote matches the ground truth's text (token Jaccard above a threshold, SPAN_THRESHOLD
-unless the benchmark sets its own); one that
-fails is a miss, costing recall but not precision.
-"""
 from __future__ import annotations
 
 from typing import Callable
@@ -17,11 +9,8 @@ def score_returned_set(returned: dict[str, str], wanted: set[str], judgeable: se
                        gold_spans: dict[str, list[str]] | None = None,
                        span_score: Callable[[list[str], str], float] = span_jaccard,
                        threshold: float = SPAN_THRESHOLD) -> dict:
-    """`returned` maps each returned document key to its quote ("" when the plan gave none),
-    `wanted` is the set that qualifies, and `judgeable` the documents the score is over (the
-    population the plan ran on, less any the ground truth cannot settle). With `gold_spans`, a hit
-    also needs `span_score(gold, quote) > threshold`. When nothing qualifies, returning nothing
-    scores 1.0 and returning anything 0.0, as in SemBench."""
+    """F1 of `returned` against `wanted` over `judgeable`; with `gold_spans`, a hit also needs a
+    matching quote."""
     returned_keys = set(returned) & judgeable
     wanted = wanted & judgeable
     found = returned_keys & wanted

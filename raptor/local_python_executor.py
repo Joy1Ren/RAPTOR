@@ -62,11 +62,8 @@ def summarize_value(value: Any, max_length: int = MAX_ERROR_VALUE_CHARS) -> str:
     return f"{text[:max_length]}... [{type(value).__name__}, {len(text)} chars total, truncated]"
 
 
-# The statement that failed is quoted back in the error, and it can be arbitrarily long --
-# `write_plan("""<the entire plan>""", "p1", ...)` is the common case. Pasting the whole plan ahead
-# of the error costs far more tokens than the error itself and pushes the actual message toward the
-# observation's truncation limit. Identify the call instead: its name plus the short literal
-# arguments (the plan name) that say WHICH call failed.
+# Name the failing call and its short args instead of quoting the whole statement (which may be
+# long).
 MAX_ERROR_SOURCE_CHARS = 300
 MAX_ERROR_ARG_CHARS = 60
 
@@ -1142,12 +1139,7 @@ def evaluate_try(
         for stmt in try_node.body:
             evaluate_ast(stmt, state, static_tools, custom_tools, authorized_imports)
     except (BreakException, ContinueException, ReturnException, FinalAnswerException):
-        # These are the interpreter's internal control-flow signals for
-        # break/continue/return/final_answer, not real errors. They subclass
-        # Exception, so without this guard a `return`/`break`/`continue` inside a
-        # `try:` body would be swallowed by a user `except Exception:` handler
-        # (e.g. `try: return float(x) except Exception: return default` would
-        # always take the except branch). Let them propagate past the handlers.
+        # Control-flow signals subclass Exception; let them pass a user's `except Exception`.
         raise
     except Exception as e:
         matched = False

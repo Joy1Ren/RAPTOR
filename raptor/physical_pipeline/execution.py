@@ -253,17 +253,8 @@ class PipelineExecution:
         return output_records[:limit_val] if limit_val is not None else output_records, all_record_op_stats, stage_map, op_samples
 
     def _run(self, df: pd.DataFrame, skip_limit: bool) -> tuple[list[DataRecord], list[dict], dict, dict, list]:
-        """Execute on `df`; return (records, per_op_list, plan_dict, op_samples, all_record_op_stats).
-
-        per_op_list: one dict per operator in _flat_ops() order, with keys op_name, op_type, op_id,
-          cost_usd, latency_s, input_tokens, output_tokens, num_records, num_passed.
-          num_records: number of input records the operator processed.
-          num_passed:  number that passed (equal to num_records for non-filter ops).
-          op_id:       hash of op_type + attributes (Operator.op_id).
-          latency_s:   a SUM of per-record times (serial-equivalent).
-        plan_dict: plan_name, cost_usd, input_tokens, output_tokens, op_errors ({op_name:
-          ["<count>x <message>"]}, see _op_errors), and latency_s, the WALL-CLOCK time of the run.
-        """
+        """Execute on `df`; return records, per-op stats, plan stats, op samples and record
+        stats."""
         start = time.time()
         initial_records = self._build_initial_records(df)
         records, all_record_op_stats, stage_map, op_samples = self._execute_core(
@@ -317,13 +308,7 @@ class PipelineExecution:
         return DataRecordCollection(records), per_op_list, plan_dict
 
     def run_subset(self, subset_path: str) -> tuple[list[dict], "SubsetExecutionContext", dict]:
-        """Execute on the optimization subset saved at `subset_path`.
-
-        Limits are ignored. Returns (per_op_list, SubsetExecutionContext, plan_dict).
-        per_op_list, plan_dict: as in _run, from the subset; plan_dict also holds
-          long_prompt_warnings.
-        SubsetExecutionContext: sampled records, output records, and per-op samples.
-        """
+        """Execute on the optimization subset at `subset_path`, ignoring limits."""
         import os as _os
         if not _os.path.exists(subset_path):
             raise FileNotFoundError(f"No optimization subset at {subset_path}: build it with the sampler first.")
@@ -427,11 +412,8 @@ class PipelineExecution:
         return per_op_list, context, plan_dict
 
     def _long_prompt_warnings(self, all_record_op_stats: list, op_samples: dict) -> list[str]:
-        """Warnings for LLM operators whose prompts could pass their model's long-prompt threshold
-        when the plan runs on the full dataset (self._df), where such a call is billed at higher
-        rates. Token counts measured on the subset are scaled up, assuming every full-dataset
-        record reaches the operator: a sem_agg's call by the number of source rows behind it, a
-        sem_map's or sem_filter's per-record calls by each full-dataset record's length."""
+        """Warn about LLM operators whose prompts would reach the model's long-prompt price tier on
+        the full dataset."""
         from raptor.pricing import long_prompt_tier
 
         stats_by_op: dict[str, list] = {}
@@ -498,10 +480,8 @@ class PipelineExecution:
         return warnings
 
     def _op_errors(self) -> dict[str, list[str]]:
-        """The errors each operator hit in the last execution, most frequent first, as
-        "<count>x <message>". An operator that raised on a record dropped that record from the
-        run; a failed or unparseable LLM call let the record through with a failed filter
-        verdict or None fields. Empty when nothing went wrong."""
+        """Each operator's errors in the last execution, most frequent first, as "<count>x
+        <message>"."""
         report = {}
         for op_name, op in self._flat_ops():
             if op.errors:

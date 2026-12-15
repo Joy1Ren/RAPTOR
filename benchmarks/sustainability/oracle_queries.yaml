@@ -1,8 +1,4 @@
-# What the oracle (raptor/oracle) is asked about each document, for queries 1-8. The wording is
-# benchmark.yaml's task_prompts, minus their output instructions, plus the SBTi exclusions the
-# ground-truth labelers were given (ground_truth/llm_grading/label_with_models.py); keep them in sync
-# by hand.
-# Each condition is answered once per document and shared by every query that names it.
+# What the oracle is asked per query, wording kept in sync with benchmark.yaml.
 name: Sustainability Reports
 
 use_cases:

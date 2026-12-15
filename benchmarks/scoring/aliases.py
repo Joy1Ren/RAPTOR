@@ -1,9 +1,4 @@
-"""Match a plan's name for an entity against a stored list of that entity's accepted names.
-
-Both sides are normalized the same way -- accents, case, "&", punctuation, and legal forms such as
-"Inc." or "S.p.A." -- and compared exactly. Whatever variants the ground truth accepts are listed
-in its alias file; nothing is fuzzy-matched, so a near-miss name is wrong unless it is listed.
-"""
+"""Exact match of a normalized entity name against its listed aliases."""
 from __future__ import annotations
 
 import html

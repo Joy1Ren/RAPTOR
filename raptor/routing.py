@@ -1,12 +1,3 @@
-"""Which API, and which key, serves each model.
-
-Models are named by OpenRouter id ("openai/gpt-6-luna", "google/gemini-3.8-flash"; a leading
-"openrouter/" is ignored). A provider in DIRECT is called on its own API with its own key; every
-other model goes through OpenRouter. Keys are read from the environment by name.
-
-Adding a provider to DIRECT also needs its model names and rejected parameters handled in
-litellm_call (OpenAI's are below).
-"""
 from __future__ import annotations
 
 import os
@@ -74,13 +65,11 @@ def litellm_call(model: str, kwargs: dict, effort: str | None = None) -> tuple[s
                 kwargs.pop(param, None)
             if "max_tokens" in kwargs:
                 kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
-            # In the body, not as `reasoning_effort`: litellm drops that for gpt-6 models, whose
-            # parameter list it has without it.
+            # In the body: litellm drops `reasoning_effort` for gpt-6 models.
             if effort:
                 extra_body["reasoning_effort"] = effort
-        # OpenAI's /v1/chat/completions rejects function tools with a reasoning effort on newer
-        # models (e.g. a forced output tool); litellm's "responses/" prefix sends them to
-        # /v1/responses and converts the answer back.
+        # OpenAI rejects function tools with a reasoning effort on /v1/chat/completions; litellm's
+        # "responses/" prefix routes them to /v1/responses.
         if effort and _is_reasoning(name) and kwargs.get("tools"):
             model = "openai/responses/" + name
         else:
@@ -91,10 +80,8 @@ def litellm_call(model: str, kwargs: dict, effort: str | None = None) -> tuple[s
 
 
 def exit_if_out_of_quota(error: object) -> None:
-    """OpenAI reports an exhausted balance as a 429, like a rate limit, so it would be retried with
-    backoff; pz then turns the failed call into a wrong answer. Stop the whole process
-    instead -- os._exit, since the call may be on a worker thread whose exceptions are swallowed.
-    litellm's exception keeps only the message, so the chain is searched for OpenAI's own."""
+    """Exit the process on OpenAI's exhausted-balance 429, which would otherwise be retried and
+    scored as wrong answers. os._exit, since worker threads swallow exceptions."""
     cause = error
     while cause is not None:
         if "insufficient_quota" in str(cause):

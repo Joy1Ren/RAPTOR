@@ -1,7 +1,4 @@
-# What the oracle (raptor/oracle) is asked for each query: benchmark.yaml's task_prompts without the
-# example insight, the input-row line and the output instructions; keep them in sync by hand.
-# insight_guidelines describe what a good insight is in general and must not hint at any answer.
-# [N_insights] is filled per subset, as in the plans' prompts.
+# What the oracle is asked per query, wording kept in sync with benchmark.yaml.
 name: Summary of a Haystack
 
 use_cases:

@@ -1,8 +1,4 @@
-"""Fixes to how installed palimpzest (1.5.3) reads model answers and builds records and prompts.
-
-Each patch wraps one palimpzest method and is idempotent. `apply_pz_patches` applies them all,
-in this order, and the package __init__ calls it once.
-"""
+"""Fixes to how palimpzest 1.5.3 parses model answers and builds records and prompts."""
 from __future__ import annotations
 
 import ast
@@ -90,10 +86,8 @@ def _list_item_type(annotation):
 
 
 def _coerce_list_answer(answer, item_type):
-    """Render one LLM answer as the list its field is annotated with, when the model answered with a
-    single value instead: a JSON list written as a string ('[1, 4]'), item numbers written as text
-    for list[int] ('1, 4'; 'none' -> []), or one scalar (4 -> [4]). Other text is left as is, for
-    validation to reject."""
+    """Coerce a single-value answer to the list its field declares ('[1, 4]', '1, 4', 'none' -> [],
+    4 -> [4]); other text is left for validation to reject."""
     if isinstance(answer, str):
         text = answer.strip()
         if text.startswith("["):
@@ -226,13 +220,8 @@ def _lenient_json_object(doc: str) -> dict:
 
 
 def _patch_get_json_from_answer() -> None:
-    """Recover answers `get_json_from_answer` rejects, which would leave every generated field None:
-    - "Extra data": the JSON repeated after the closing `---`; keep the first value.
-    - "Expecting value": Python's True/False/None; read the answer as a Python literal.
-    - "Expecting ':'/',' delimiter": a value followed by extra bare strings (_lenient_json_object).
-    A recovered value counts only if it is the expected object (one-to-one) or array (one-to-many).
-
-    Each `\\n` escape is first rewritten as `\\u000a`, so pz does not turn it into a space."""
+    """Recover model answers that palimpzest's JSON parser rejects (repeated JSON, Python literals,
+    stray strings)."""
     from palimpzest.constants import Cardinality
     from palimpzest.query.generators import generators
 

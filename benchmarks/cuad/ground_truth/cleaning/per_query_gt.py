@@ -1,17 +1,4 @@
-"""Split the CUAD ground truth into one file per query: ground_truth/Q{id}_gt.csv.
-
-Query 1 (all 41 categories) is scored against CUAD's master_clauses.csv as released, so Q1_gt.csv
-is that file's rows for the dataset's contracts, unchanged. Queries 2-8 read the clause-level
-ground truth (ground_truth/cuad_gt.csv, written by clean_cuad_gt.py): name[, span], one row per
-contract that satisfies the query's condition, i.e. the set a plan is scored against by F1. A query
-that also asks why a contract qualifies (queries.py's `evidence`) adds "span": the text CUAD
-highlighted for that category, which the plan's reason must match.
-
-Contracts whose ground truth cannot settle a query (cuad_gt.csv's `unusable` column) are left out
-of that query's file entirely.
-
-    python -m benchmarks.cuad.ground_truth.cleaning.per_query_gt
-"""
+"""Split the CUAD ground truth into one Q{id}_gt.csv per query."""
 from __future__ import annotations
 
 import argparse

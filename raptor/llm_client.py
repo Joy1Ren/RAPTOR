@@ -1,9 +1,4 @@
-"""LLM client seam.
-
-The agent only needs a single synchronous call: given a system prompt and a
-list of {role, content} messages, return the assistant's text. Implement this
-Protocol however you like; `RoutedClient` below is the default.
-"""
+"""The LLM client interface the agents use, and `RoutedClient`, its default."""
 
 from __future__ import annotations
 
@@ -30,14 +25,7 @@ _PROMPT_FILL: dict[str, str] = {}
 
 
 def set_prompt_fill(values: dict[str, str]) -> None:
-    """Fill these placeholders in every plan-operator LLM call from now on, replacing any set before.
-
-    For a benchmark whose prompt states a count of the documents it runs over (SummHay's
-    [N_insights]): the runner sets the optimization subset's counts before the search and the full
-    dataset's before the full runs (QualityEvaluator.prompt_fill_values). Process-wide rather than
-    per pipeline because operator calls run on palimpzest's own worker threads. Only litellm calls
-    are filled -- plan operators -- never the agent's, checker's or quality judge's RoutedClient.
-    """
+    """Fill these placeholders in every plan-operator LLM call (e.g. SummHay's [N_insights])."""
     _PROMPT_FILL.clear()
     _PROMPT_FILL.update(values)
 
@@ -62,7 +50,8 @@ def fill_prompt(messages: list[dict], values: dict[str, str]) -> list[dict]:
 
 
 def retry_on_rate_limit(call, rate_limit_errors):
-    """`call()`, retried on a 429 after 4·2^n s (capped at 120 s), at most RATE_LIMIT_RETRIES times."""
+    """`call()`, retried on a 429 after 4·2^n s (capped at 120 s), at most RATE_LIMIT_RETRIES
+    times."""
     for attempt in range(RATE_LIMIT_RETRIES + 1):
         try:
             return call()
@@ -74,16 +63,7 @@ def retry_on_rate_limit(call, rate_limit_errors):
 
 
 def patch_litellm_routing() -> None:
-    """Route every litellm.completion call by routing.py's table (OpenAI models to OpenAI, the
-    rest through OpenRouter) and quiet litellm's noisy exception-mapping banner ("Give Feedback /
-    Get Help..." / "LiteLLM.Info: ...").
-
-    Required before any PhysicalPipeline execution: palimpzest's own generators call
-    litellm.completion directly with bare provider/model strings (e.g. "openai/gpt-4o-mini").
-
-    Idempotent: safe to call more than once (e.g. once per RAPTOR.run(), or once from
-    a standalone script that never calls run() at all -- see benchmarks/run_baseline.py).
-    """
+    """Route every litellm call through routing.py and quiet litellm's banners."""
     import litellm as _litellm
 
     _litellm.suppress_debug_info = True
@@ -95,16 +75,14 @@ def patch_litellm_routing() -> None:
     def _routed_completion(model, **kwargs):
         if _PROMPT_FILL and "messages" in kwargs:
             kwargs["messages"] = fill_prompt(kwargs["messages"], _PROMPT_FILL)
-        # Palimpzest's Generator turns ANY exception into an empty answer (a filter drops the
-        # record, a map returns None) without retrying, so a transient error would otherwise be
-        # scored as a wrong answer. litellm's retries are immediate (no wait), which is useless
-        # against a per-minute rate limit, so 429s get exponential backoff here.
+        # pz turns any exception into an empty answer without retrying, and litellm retries without
+        # waiting, so 429s get exponential backoff here.
         kwargs.setdefault("num_retries", 3)
         routed_model, kwargs = routing.litellm_call(model, kwargs)
         response = retry_on_rate_limit(
             lambda: _orig_completion(model=routed_model, **kwargs), _litellm.RateLimitError)
-        # A reply with no text (seen from gemini-3.5-flash-lite) makes pz drop the call's usage,
-        # so its cost would go uncounted; as "" it is costed, then fails to parse like any bad answer.
+        # An empty reply would make pz drop the call's usage; as "" it is costed, then fails to
+        # parse.
         if response.choices and response.choices[0].message.content is None:
             response.choices[0].message.content = ""
             logging.getLogger("palimpzest").error(
@@ -115,26 +93,17 @@ def patch_litellm_routing() -> None:
     _litellm._raptor_routing_patched = True
 
 
-# Wall-clock seconds one OpenRouter request may take before it is abandoned and retried. A deadline
-# on the whole call rather than the SDK's read timeout: OpenRouter sends keep-alive bytes while a
-# model works, so a request whose model never answers would otherwise wait forever.
+# Deadline for one OpenRouter request; keep-alive bytes would otherwise let a silent model hang
+# forever.
 REQUEST_TIMEOUT_S = 300
 REQUEST_RETRIES = 2
-# Errors worth retrying when they arrive inside an open stream, where the SDK's own retries no
-# longer apply. The Responses API reports rate limits this way too.
+# Retryable errors arriving inside an open stream, where the SDK's retries no longer apply.
 TRANSIENT_STREAM_ERRORS = ("rate_limit_exceeded", "server_error")
 
 
 class RoutedClient:
-    """`LLMClient` over the `openai` SDK, pointed at the API routing.py assigns `model` (OpenAI's
-    for OpenAI models, OpenRouter's for the rest). `model` is a full OpenRouter id, e.g.
-    "openai/gpt-5", "anthropic/claude-sonnet-4.6", "google/gemini-2.5-flash". An explicit
-    `api_key` replaces the routed one.
-
-    OpenRouter can send a model's reasoning along with its reply. OpenAI's own API sends only a
-    summary, and only from its Responses API: `reasoning_summary=True` uses that API for OpenAI
-    models (text messages only, no `response_format`). Not every reply comes with either.
-    """
+    """`LLMClient` over the openai SDK, sent to the API routing.py picks for `model`.
+    `reasoning_summary=True` uses OpenAI's Responses API to get a reasoning summary."""
 
     def __init__(
         self,
@@ -152,8 +121,7 @@ class RoutedClient:
         self._direct = routing.is_direct(model)
         self._use_responses = self._direct and reasoning_summary
         self._api_model, base_url, routed_key = routing.endpoint(model)
-        # The SDK's own timeout is a little longer, so on a silent stream the deadline fires first
-        # and the request is retried.
+        # Slightly longer than the deadline, so the deadline fires first.
         self._client = OpenAI(base_url=base_url, api_key=api_key or routed_key, timeout=REQUEST_TIMEOUT_S + 5)
 
     def _cost_usd(self, resp: Any) -> float:
@@ -180,8 +148,7 @@ class RoutedClient:
         else:
             if self.reasoning_effort:
                 extra_body["reasoning"] = {"effort": self.reasoning_effort}
-            # Left to route freely, OpenRouter sometimes sends gpt-6.1-sol requests to a provider
-            # that accepts them and never answers; pinned to OpenAI they answer every time.
+            # Unpinned, OpenRouter sometimes routes gpt-6.1-sol to a provider that never answers.
             if self.model.startswith("openai/"):
                 extra_body["provider"] = {"order": ["openai"], "allow_fallbacks": False}
         for attempt in range(REQUEST_RETRIES + 1):
@@ -216,10 +183,8 @@ class RoutedClient:
 
     def _stream_once(self, msgs: list[dict], extra_body: dict,
                      response_format: dict | None = None) -> tuple[str, str | None, Any]:
-        """One streamed request, closed from a timer if it outlives REQUEST_TIMEOUT_S. The SDK
-        skips OpenRouter's keep-alive bytes without yielding, so only closing the stream from
-        outside can interrupt a request whose model never answers. No temperature is sent: it
-        made no measurable difference to how consistent these models' answers were."""
+        """One streamed request, closed from a timer if it outlives REQUEST_TIMEOUT_S, since the SDK
+        silently skips keep-alive bytes. No temperature is sent."""
         if self._use_responses:
             stream = self._client.responses.create(
                 model=self._api_model,

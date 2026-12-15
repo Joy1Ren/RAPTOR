@@ -1,5 +1,5 @@
-"""Static briefing text shared by `RAPTOR` and `ExplorationCheckerAgent`: the physical-operator
-catalog, the available-models catalog, and the plan-quality-metric documentation."""
+"""Briefing text shared by `RAPTOR` and `ExplorationCheckerAgent`: operator and model catalogs and
+metric docs."""
 
 from __future__ import annotations
 
@@ -65,8 +65,7 @@ _PHYSICAL_NONSEMANTIC_OPERATORS = {
 _MODEL_CATALOG_FILE = os.environ.get("AGENT_MODEL_CATALOG", "available_models.txt")
 _AVAILABLE_MODELS_TEXT = (pathlib.Path(__file__).parent / _MODEL_CATALOG_FILE).read_text()
 
-# A compact restatement of the two catalogs above: operator names and the knobs each one exposes
-# Consumed by ExplorationCheckerAgent (for exploration coverage)
+# Compact operator/knob summary for the exploration checker.
 _OPERATOR_CATALOG_BRIEF = """\
 LLM-executed operators (these are what cost dollars and seconds):
   sem_filter  — LLM filter over the whole field.
@@ -105,9 +104,7 @@ Free operators (ordinary code, no LLM cost): filter, map (e.g., new schemas, tru
   join, project, limit, groupby, add_col_suffix.
 """
 
-# Natural language explanation of the overall plan-quality metric, keyed by the query's metric name
-# in its benchmark.yaml `query_metrics` (see benchmarks/config.load_query). Rendered into the briefing
-# so the agent knows exactly how the 0–1 `quality` score it optimizes is computed.
+# How each metric (benchmark.yaml's `query_metrics`) computes the 0-1 `quality`, for the briefing.
 _QUALITY_METRIC_DOCS = {
     "f1-score": (
         "F1 of the returned id set vs. the ground truth id set — the harmonic mean of "
@@ -165,23 +162,20 @@ def _tagged_text(text: str, tag: str, enabled: bool) -> str:
 
 
 def _per_op_info_text(text: str, enabled: bool) -> str:
-    """Resolve a prompt's `<per_op_info>` and `<no_per_op_info>` blocks. The first holds text
-    about per-operator stats and samples, kept when the agent is shown them; the second holds
-    the wording that replaces it when it is not (run_opt's --no-per-operator-info)."""
+    """Resolve a prompt's `<per_op_info>` / `<no_per_op_info>` blocks (run_opt's
+    --no-per-operator-info)."""
     return _tagged_text(_tagged_text(text, "per_op_info", enabled), "no_per_op_info", not enabled)
 
 
 def _lower_variance_text(text: str, enabled: bool, n_executions: int) -> str:
-    """Resolve a prompt's `<lower_variance>` and `<no_lower_variance>` blocks (run_opt's
-    --lower-variance), then fill in the `{n_executions}` token: how many times each plan is
-    executed. A template that goes through `.format()` writes the token as `{{n_executions}}`."""
+    """Resolve `<lower_variance>` / `<no_lower_variance>` blocks and fill `{n_executions}` (written
+    `{{n_executions}}` in a template that goes through `.format()`)."""
     text = _tagged_text(_tagged_text(text, "lower_variance", enabled), "no_lower_variance", not enabled)
     return text.replace("{n_executions}", str(n_executions))
 
 
 def _quality_metric_reminder(eval_metric: str | None) -> str:
-    """One-line reminder of what `quality` measures, shown on every execute_plan result so the agent
-    keeps the metric in mind."""
+    """One-line reminder of what `quality` measures, shown on every execute_plan result."""
     metric_desc = f"`{eval_metric}`" if eval_metric else "a plan-output-vs-ground-truth score"
     return (
         f"quality = {metric_desc} (0-1, higher is better). It scores the final plan output using the "
@@ -358,11 +352,7 @@ IMAGE_DESCRIBE_SYSTEM = (
 
 
 def image_describe_system(question: str | None) -> str:
-    """IMAGE_DESCRIBE_SYSTEM, plus a question the describer must answer for every image.
-
-    Appended rather than substituted: the default description is what makes the lines
-    comparable to each other, and the question is an addition to it, not a replacement for it.
-    """
+    """IMAGE_DESCRIBE_SYSTEM plus a question to answer for every image."""
     if not question:
         return IMAGE_DESCRIBE_SYSTEM
     return (

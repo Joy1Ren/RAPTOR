@@ -1,12 +1,5 @@
-"""Summary of a Haystack adapter for plan-quality evaluation.
-
-A plan's quality is SummHay's joint score (coverage x citation F1, averaged over insights), computed
-by scoring.score_summary over the insights the documents the plan ran on hold: the optimization
-subset during search, the full haystack in the final runs.
-
-The scorer calls an LLM, SummHay's coverage judge. Its spend is tracked as quality_judge_cost_usd,
-never as plan or optimization cost.
-"""
+"""SummHay adapter: quality is SummHay's joint score; the judge's cost is tracked separately from
+RAPTOR cost."""
 from __future__ import annotations
 
 import json
@@ -31,8 +24,7 @@ class QualityEvaluator(PlanQualityEvaluator):
     """Scores one subtopic of one haystack: the use case picks the haystack, the query id the
     subtopic."""
 
-    # run_baseline.py scores each baseline run this many times and reports the mean, to measure
-    # how much the quality judge's verdicts vary on the same summary.
+    # run_baseline.py scores each run this many times and averages, to measure judge variance.
     BASELINE_SCORINGS = 3
 
     def __init__(self, query_id: int, use_case: str, ground_truth_path: str | Path | None = None,
@@ -52,9 +44,7 @@ class QualityEvaluator(PlanQualityEvaluator):
         return prompt_fill_values(self.use_case, int(self._query_id), population_path)
 
     def with_exposed_insight(self, plan_code: str) -> str:
-        """`plan_code` with the query's prompt showing the exposed insight as an example (the
-        benchmark.yaml's `expose_insight`, applied to run_baseline's plans; the insight stays in
-        the score)."""
+        """`plan_code` with the query's prompt showing the exposed insight as an example."""
         return with_example(plan_code, exposed_insight(self._ground_truth_path)["insight"])
 
     def has_ground_truth(self, ground_truth_df, ground_truth_path) -> bool:

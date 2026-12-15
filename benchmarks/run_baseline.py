@@ -1,25 +1,6 @@
-"""Run the hand-written baseline plans in each benchmark's baseline_plans.yaml on the full
-dataset and score them against the benchmark's real ground truth -- the comparison point for the optimizer's results.
+"""Run and score the hand-written plans in baseline_plans.yaml on the full dataset.
 
-Each (query, scale factor) is executed and scored exactly as run_opt's final evaluation does
-it: the same plan sandbox, the same adapter's normalize / score_plan. Results land under the
-benchmark's results_prefix with runner "baseline" (e.g. results/CUAD/q{id}/baseline/):
-
-    metrics.json               {query_id: {metric_type, plan_code, run1: {...}, run2: ...}}
-    raw_results/Q{id}_{k}.csv  the plan's raw output, run k
-
-Usage:
-    python -m benchmarks.run_baseline \\
-        --benchmark cuad --query-ids 2 3
-    python -m benchmarks.run_baseline \\
-        --benchmark SemBench --use-case ecomm --scale-factors 500 2000 --query-ids 1 3
-    # 3 more runs, saved as runs 3-5, keeping runs 1-2
-    python -m benchmarks.run_baseline \
-        --benchmark cuad --runs 3 --first-run 3
-    # every (scale factor, query, run) is an independent job; --workers runs that many at once
-    python -m benchmarks.run_baseline \
-        --benchmark SemBench --use-case ecomm --scale-factors 2000 --workers 3
-"""
+Usage: python -m benchmarks.run_baseline --benchmark cuad --query-ids 2 3"""
 from __future__ import annotations
 
 import argparse
@@ -88,8 +69,8 @@ def query_paths(benchmark: dict, use_case: str, query_id: str, scale_factor, rep
     context = build_context(benchmark, runner=runner, use_case=use_case,
                             scale_factor=scale_factor, query_id=query_id, repo_root=repo_root or "")
     data_dir = format_path(dataset_config["directory"], context)
-    # Read the shared folder directly instead of expose_query_data: the exposed dir is rewritten
-    # per query, so exposing would break queries running in parallel (and other runners' jobs).
+    # Read the shared folder directly: expose_query_data rewrites one directory per query, which
+    # would break queries running in parallel.
     shared_dir = data_dir.with_name(f"{data_dir.name}_shared")
     out_dir = format_path(benchmark["results_prefix"], context)
     return {
@@ -107,8 +88,7 @@ def run_label(use_case: str, query_id: str, scale_factor, k: int) -> str:
 
 
 def init_worker(external_repo: dict | None) -> None:
-    # Ctrl+C reaches every worker; exit at once. A KeyboardInterrupt would only fail the current
-    # run, and the worker would take the next one.
+    # Exit at once on Ctrl+C, or the worker would move on to the next run.
     signal.signal(signal.SIGINT, lambda *_: os._exit(130))
     activate(external_repo)
     patch_litellm_routing()
@@ -147,8 +127,8 @@ def execute_run(benchmark: dict, use_case: str, query_id: str, scale_factor, cod
     results_df[str_cols] = results_df[str_cols].fillna("")
     results_df.to_csv(paths["out_dir"] / "raw_results" / f"{stem}_{k}.csv", index=False)
 
-    # An adapter whose metric is LLM-judged may ask for the same output to be scored several
-    # times (BASELINE_SCORINGS), to measure the judge's own variance; quality is then the mean.
+    # An LLM-judged metric may score the same output several times (BASELINE_SCORINGS); quality is
+    # the mean.
     scored = []
     if evaluator.has_ground_truth(gt_df, gt_path):
         for _ in range(scorings or getattr(evaluator, "BASELINE_SCORINGS", 1)):
@@ -234,8 +214,8 @@ def main() -> None:
                         help="runs executed at once, in separate processes (default: %(default)s)")
     args = parser.parse_args()
 
-    # Without a key every LLM call on its route fails per record and PZ swallows the error, so a
-    # plan "succeeds" with empty columns, $0 cost and quality 0.
+    # Without a key, PZ swallows each failed call, so a plan "succeeds" with empty columns and
+    # quality 0.
     routing.check_keys()
     benchmark = load_benchmark(args.benchmark)
     use_cases = list(benchmark["use_cases"])
@@ -255,8 +235,8 @@ def main() -> None:
         parser.error(f"no baseline plan for {use_case} queries {missing} in {plans_path}")
 
     repo_root = activate(benchmark.get("external_repo"))
-    # summary_haystack's benchmark.yaml shows plans the query's first insight as an example (still
-    # scored on every insight); its baseline plans get the same sentence injected.
+    # SummHay shows plans the query's first insight as an example; baseline plans get the same
+    # sentence.
     args.expose_insight = bool(benchmark.get("expose_insight"))
     entries, jobs = {}, []
     for scale_factor in args.scale_factors or [None]:

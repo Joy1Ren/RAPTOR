@@ -25,8 +25,8 @@ JUDGE_ATTEMPTS = 3
 JUDGE_WORKERS = 10
 
 SUMMARY_COL = "summary"
-# Columns that identify a row rather than hold summary text: the dataset id, and `_all`, the key
-# a whole-table reduce adds to its output.
+# Row-identifying columns, not summary text: the dataset id and `_all` (added by whole-table
+# reduces).
 _ID_COLS = {"idx", "_all"}
 
 FULL, PARTIAL, NONE = "FULL_COVERAGE", "PARTIAL_COVERAGE", "NO_COVERAGE"
@@ -41,9 +41,7 @@ class JudgeError(RuntimeError):
     """The quality judge never returned a usable verdict for an insight."""
 
 
-# ---------------------------------------------------------------------------------------------
-# Ground truth over a population
-# ---------------------------------------------------------------------------------------------
+# -- ground truth over a population ----------------------------------------------------------
 
 def load_ground_truth(ground_truth_path: str | Path) -> list[dict]:
     """Q{id}_gt.csv's rows, one per insight, with doc_idxs as a set of ints."""
@@ -70,28 +68,23 @@ def insights_in_population(ground_truth_path, population_path) -> list[dict]:
 
 
 def prompt_fill_values(use_case: str, query_id: int, population_path: str | Path) -> dict[str, str]:
-    """[N_insights] for a plan running over `population_path`: how many of the query's insights its
-    documents hold. On the full haystack this is what populate_summaries.summarize fills in."""
+    """[N_insights] for a plan over `population_path`: how many of the query's insights its
+    documents hold."""
     return {"[N_insights]": str(len(insights_in_population(ground_truth_csv(use_case, query_id), population_path)))}
 
 
-# ---------------------------------------------------------------------------------------------
-# Exposing one insight as an example (benchmark.yaml's task prompts and `expose_insight`)
-# ---------------------------------------------------------------------------------------------
+# -- the exposed example insight (benchmark.yaml's `expose_insight`) ---------------------------
 
 EXAMPLE_ANCHOR = "\nCareful:\n"
 
 
 def exposed_insight(ground_truth_path) -> dict:
-    """The insight shown to plans as an example of what an insight is: the query's first. Within a
-    query the insights share one form (a specific fact, or a specific exchange with its detail), so
-    the first stands for the rest. It stays in the score, so runs with and without it compare; the
-    other insights are what tells plans apart."""
+    """The insight shown to plans as an example: the query's first. It stays in the score, so runs
+    with and without it compare."""
     return load_ground_truth(ground_truth_path)[0]
 
 
-# A plan's own extra LLM step that should see the example too declares `EXAMPLE_HINT = ""` and
-# appends it to its instruction.
+# A plan's own LLM step can declare `EXAMPLE_HINT = ""` to get the example too.
 EXAMPLE_HINT_LINE = 'EXAMPLE_HINT = ""'
 
 
@@ -103,9 +96,8 @@ def example_sentence(insight: str) -> str:
 
 
 def with_example(text: str, insight: str) -> str:
-    """`text` (a query prompt, or plan code holding one) with a sentence quoting `insight` put just
-    before the prompt's "Careful:" list. The prompt's own words are unchanged. In plan code that
-    declares `EXAMPLE_HINT = ""`, the hint is set to the same insight, worded as an example."""
+    """`text` with a sentence quoting `insight` inserted before the prompt's "Careful:" list; also
+    fills a declared `EXAMPLE_HINT`."""
     if text.count(EXAMPLE_ANCHOR) != 1:
         raise ValueError(f"expected one line {EXAMPLE_ANCHOR.strip()!r} to put the example before, "
                          f"found {text.count(EXAMPLE_ANCHOR)}")
@@ -115,29 +107,23 @@ def with_example(text: str, insight: str) -> str:
     return text.replace(EXAMPLE_HINT_LINE, f"EXAMPLE_HINT = {hint!r}", 1)
 
 
-# ---------------------------------------------------------------------------------------------
-# Bullets
-# ---------------------------------------------------------------------------------------------
+# -- bullets ----------------------------------------------------------------------------------
 
 def bullet_processor(summary: str) -> list[str]:
-    """populate_summaries.bullet_processor, copied: that module imports SummHay's internal `anyllm`
-    and so cannot be imported."""
+    """Copy of populate_summaries.bullet_processor, whose module cannot be imported."""
     lines = summary.split("\n")
     lines = [l.strip() for l in lines if l.strip() != ""]
     return lines
 
 
-# A bullet marker ("- ", "• ", "* " or "– ", or a number "1. " / "1) " before a capitalized
-# sentence) after a sentence end or a citation, in a summary with no newlines: pz's JSON parser
-# (generators.parse_json_output) replaces every newline in the answer with a space. The capital
+# Inline bullet markers, since pz's JSON parser replaces newlines with spaces. The capital letter
 # keeps "(105 vs. 91) supports" from splitting.
 _INLINE_BULLET = re.compile(r"(?<=[.\]])\s+(?=[-•*–]\s|\d{1,2}[.)]\s+[A-Z\"“])")
 
 
 def _cell_items(value) -> list[str]:
-    """One output cell as summary text items: a list (or a string holding a JSON or Python list)
-    gives its items, a string with escaped but no real newlines is unescaped, and a string with
-    neither has a newline put back before each inline bullet marker."""
+    """One output cell as summary items: list items, or the string with newlines restored before
+    inline bullets."""
     if value is None or (isinstance(value, float) and math.isnan(value)):
         return []
     if isinstance(value, (list, tuple)):
@@ -160,9 +146,8 @@ def _cell_items(value) -> list[str]:
 
 
 def summary_bullets(plan_output_df: pd.DataFrame) -> list[str]:
-    """The plan's summary as SummHay's bullets. Read from the `summary` column, or every text column
-    when the plan named it otherwise; rows are taken in order, so a plan that emits one bullet per
-    row is read the same as one that emits a single summary."""
+    """The plan's summary as SummHay's bullets, from `summary` or every text column, rows in
+    order."""
     if plan_output_df is None or plan_output_df.empty:
         return []
     if SUMMARY_COL in plan_output_df.columns:
@@ -178,9 +163,7 @@ def summary_bullets(plan_output_df: pd.DataFrame) -> list[str]:
     return bullets
 
 
-# ---------------------------------------------------------------------------------------------
-# Citations
-# ---------------------------------------------------------------------------------------------
+# -- citations --------------------------------------------------------------------------------
 
 _BRACKET = re.compile(r"\[([^\[\]]{1,200})\]")
 _CITE_LABEL = re.compile(r"\b(?:articles?|conversations?|documents?|docs?|idx|ids?)\b\s*[:=#]?|#", re.I)
@@ -202,10 +185,8 @@ def _citation_numbers(body: str) -> list[int]:
 
 
 def normalize_citations(bullet: str) -> tuple[str, int]:
-    """`bullet` with each unambiguous citation variant rewritten to SummHay's [a, b] form, and how
-    many were rewritten. A bracket is a citation when, with labels like "Article" or "idx" taken
-    out, it holds only numbers, ranges and , ; or space separators; anything else ([doctor]) is
-    left alone."""
+    """`bullet` with unambiguous citation variants rewritten to SummHay's [a, b] form, and how many
+    were rewritten."""
     rewritten = 0
 
     def fix(match: re.Match) -> str:
@@ -222,15 +203,11 @@ def normalize_citations(bullet: str) -> tuple[str, int]:
     return _BRACKET.sub(fix, bullet), rewritten
 
 
-# ---------------------------------------------------------------------------------------------
-# The quality judge
-# ---------------------------------------------------------------------------------------------
+# -- the quality judge ------------------------------------------------------------------------
 
 class QualityJudge:
-    """The LLM call inside SummHay's metric: `judge(prompt) -> (reply, cost_usd)`.
-
-    Built lazily so a scorer that never judges (an empty summary, a stubbed test) needs no API key.
-    """
+    """The LLM call inside SummHay's metric: `judge(prompt) -> (reply, cost_usd)`. Built lazily, so
+    a scorer that never judges needs no API key."""
 
     def __init__(self, model: str = QUALITY_JUDGE_MODEL,
                  reasoning_effort: str = QUALITY_JUDGE_REASONING_EFFORT) -> None:
@@ -300,8 +277,7 @@ def _bullet_id(value, n_bullets: int) -> int | None:
 
 
 def parse_verdict(reply: str, n_bullets: int) -> tuple[str | None, int | None]:
-    """(coverage label, bullet id) from one judge reply. The label is None when unreadable; the
-    bullet id is None when no valid one was given."""
+    """(coverage label, bullet id) from one judge reply; either is None when unreadable."""
     parsed = _reply_json(reply)
     if parsed is None:
         return None, None
@@ -310,12 +286,7 @@ def parse_verdict(reply: str, n_bullets: int) -> tuple[str | None, int | None]:
 
 
 def judge_insight(insight: str, bullets: list[str], judge: Callable) -> dict:
-    """One insight's verdict, asked with populate_eval.evaluate_insights' exact prompt.
-
-    Retried up to JUDGE_ATTEMPTS times while the reply is unusable: unparseable, an unknown
-    coverage label, or covered with no valid bullet id. Covered but never with a valid bullet id
-    keeps the coverage and scores citation 0 (`bullet_id` None); never readable at all raises
-    JudgeError, so a failed judge is not scored as an uncovered insight."""
+    """Judge one insight with SummHay's prompt, retrying unusable replies."""
     bullets_str = json.dumps({"bullets": [{"bullet_id": i + 1, "text": b} for i, b in enumerate(bullets)]}, indent=1)
     prompt = EVAL_PROMPT.replace("[[BULLETS]]", bullets_str).replace("[[INSIGHT]]", insight)
     cost, label, bullet_id = 0.0, None, None
@@ -334,30 +305,22 @@ def judge_insight(insight: str, bullets: list[str], judge: Callable) -> dict:
             "invalid": label != NONE and bullet_id is None}
 
 
-# ---------------------------------------------------------------------------------------------
-# Score
-# ---------------------------------------------------------------------------------------------
+# -- score ------------------------------------------------------------------------------------
 
 def insight_bullets(bullets: list[str]) -> int:
-    """How many bullets state something: lines with at least 5 words besides their citations.
-    Format lines a plan leaves in ("summary:", "---", "<summary>") are not insights."""
+    """How many bullets state something: lines with at least 5 words besides citations."""
     return sum(len(re.findall(r"[A-Za-z0-9]+", re.sub(r"\[[\d,\s]+\]", "", b))) >= 5 for b in bullets)
 
 
 def bullet_diff(plan_output_df: pd.DataFrame, ground_truth_path, population_path) -> int:
-    """score_summary's bullet_diff without judging: the summary's insight bullets minus how many
-    insights the population holds ([N_insights]); negative when it has fewer."""
+    """Insight bullets minus [N_insights], without judging; negative when there are fewer."""
     bullets = [normalize_citations(b)[0] for b in summary_bullets(plan_output_df)]
     return insight_bullets(bullets) - len(insights_in_population(ground_truth_path, population_path))
 
 
 def score_summary(plan_output_df: pd.DataFrame, ground_truth_path, population_path,
                   judge: Callable) -> dict:
-    """SummHay's scores for one plan output, over the insights its population holds.
-
-    Returns `score` (mean joint, NaN when the population holds none of the subtopic's insights),
-    the coverage and citation breakdown, formatting counts, and `quality_judge_cost_usd`.
-    """
+    """SummHay's scores for one plan output, over the insights its population holds."""
     insights = insights_in_population(ground_truth_path, population_path)
     n_ground_truth = len(load_ground_truth(ground_truth_path))
     bullets, rewritten = [], 0
@@ -373,8 +336,8 @@ def score_summary(plan_output_df: pd.DataFrame, ground_truth_path, population_pa
         verdicts = [{"coverage": NONE, "bullet_id": None, "cost_usd": 0.0, "invalid": False}
                     for _ in insights]
 
-    # A covered verdict with no usable bullet id points at an empty sentinel bullet: SummHay's
-    # function then scores its citation 0 without being changed.
+    # A covered verdict without a usable bullet id points at an empty bullet, so its citation scores
+    # 0.
     scored_bullets = bullets + [""] if any(v["invalid"] for v in verdicts) else bullets
     evals = [{"insight_id": ins["insight_id"], "coverage": v["coverage"],
               "bullet_id": v["bullet_id"] if v["bullet_id"] is not None else len(scored_bullets)}
@@ -401,7 +364,7 @@ def score_summary(plan_output_df: pd.DataFrame, ground_truth_path, population_pa
         "partially_covered": sum(v["coverage"] == PARTIAL for v in verdicts),
         "insights_absent": n_ground_truth - len(insights),
         "n_bullets": len(bullets),
-        # insight bullets minus [N_insights]: how far the summary is from the count it was asked for
+        # insight bullets minus [N_insights]
         "bullet_diff": insight_bullets(bullets) - len(insights),
         "n_words": sum(len(b.split()) for b in bullets),
         "citations_rewritten": rewritten,

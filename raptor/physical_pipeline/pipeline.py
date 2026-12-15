@@ -32,18 +32,7 @@ if TYPE_CHECKING:
 
 
 class PhysicalPipeline(PipelineExecution):
-    """
-    Fluent interface for chaining PZ physical operators, each with its own model.
-
-    skip_if (sem_filter, sem_map, rag_filter, rag_map): records it returns True for skip the LLM
-    call at no cost; a filter keeps them, a map leaves its new columns None.
-
-    Usage:
-        pipeline = PhysicalPipeline("p1", "reviews.csv", reviews_df)
-        pipeline.sem_filter("the review is clearly positive", model=pz.Model.GPT_6_LUNA)
-        pipeline.project(["review_id"])
-        records, per_op_list, plan_dict = pipeline.run()
-    """
+    """A chain of PZ physical operators, forming a semantic query plan."""
 
     def __init__(self, plan_name, source: str, data: pd.DataFrame, max_workers: int = 20):
         self.plan_name = plan_name
@@ -58,17 +47,14 @@ class PhysicalPipeline(PipelineExecution):
         }
         self._schema = self._initial_schema
         self._ops: list["Operator"] = []
-        # For _check_no_copied_cols: whether the pipeline holds one row, which columns repeat one
-        # value across rows (copied by a join or a keep_inputs sem_agg), and whether those copies
-        # come from a single row.
+        # For _check_no_copied_cols: whether there is one row, which columns a join or keep_inputs
+        # sem_agg copied across rows, and whether the copies come from one row.
         self._one_row = False
         self._copied_cols: set[str] = set()
         self._copies_one_row = False
 
     def _flat_ops(self) -> list[tuple[str, "Operator"]]:
-        """All operators in topological order with display names.
-
-        The display name is `{plan_name}_op{N}_{op_type}` — e.g. `p1_op3_sem_filter`."""
+        """All operators in topological order, named `{plan_name}_op{N}_{op_type}`."""
         result = []
         main_idx = 1
         for op in self._ops:
@@ -121,8 +107,7 @@ class PhysicalPipeline(PipelineExecution):
 
     def _check_cols_exist(self, names: list[str] | None, op_name: str, arg: str,
                           defs: dict | None = None) -> None:
-        """Reject a column name the pipeline does not have at this point (in `project`, or in an
-        operator's `depends_on`), at plan-construction time."""
+        """Reject a column name the pipeline does not have yet (in `project` or `depends_on`)."""
         available = self._defs if defs is None else defs
         missing = [name for name in names or [] if name not in available]
         if missing:
@@ -171,13 +156,8 @@ class PhysicalPipeline(PipelineExecution):
         return self
 
     def sem_map(self, cols: list[dict], model: Model, depends_on: list[str] | None = None, reasoning_effort_override: str | None = None, skip_if: Callable[[dict], bool] | None = None) -> "PhysicalPipeline":
-        """
-        LLM-based column derivation. Adds new fields to each record.
-
-        cols: list of {"name": str, "type": type, "description": str}
-            description is passed as FieldInfo and used by the LLM generator.
-            Every name must be NEW — see _check_new_cols.
-        """
+        """LLM column derivation. `cols`: [{"name", "type", "description"}], all new names; the
+        description guides the LLM."""
         self._check_cols_exist(depends_on, "sem_map", "depends_on")
         self._check_new_cols(cols, "sem_map")
         new_defs = {
@@ -204,18 +184,9 @@ class PhysicalPipeline(PipelineExecution):
         reasoning_effort_override: str | None = None,
         keep_inputs: bool = False,
     ) -> "PhysicalPipeline":
-        """
-        LLM aggregation across records. Records are grouped by exact value of the `group_by` columns
-        (None = all records in one group); one LLM call per group reads all of its records and follows `agg`.
-
-        cols: list of {"name": str, "type": type, "description": str}, as for sem_map.
-            Every name must be NEW — see _check_new_cols.
-        Output: one record per group (several with one_to_many=True) holding only the
-        `group_by` columns plus `cols`.
-        keep_inputs=True: instead, every input record of the group is kept with all its columns,
-        plus `cols` -- (group's records) x (group's outputs) records per group, so the outputs sit
-        next to the exact records (and intermediate columns) they were computed from.
-        """
+        """LLM aggregation: one call per group of `group_by` values (None = one group), following
+        `agg`. Returns one record per group with `group_by` plus `cols`; with keep_inputs=True,
+        every input record is kept next to its group's outputs."""
         self._check_cols_exist(depends_on, "sem_agg", "depends_on")
         self._check_no_copied_cols(depends_on)
         self._check_new_cols(cols, "sem_agg")
@@ -256,15 +227,8 @@ class PhysicalPipeline(PipelineExecution):
         depends_on: list[str] | None = None,
         reasoning_effort_override: str | None = None,
     ) -> "PhysicalPipeline":
-        """
-        LLM-based join. Keeps pairs of (self record, other record) where condition holds.
-
-        On a name collision, the left (self) field keeps its name and the right (other)
-        field is suffixed with "_right" (repeatedly, if needed).
-
-        Self-join: `pipeline.sem_join(pipeline, ...)` is supported. The upstream is executed
-        ONCE and joined with its own output.
-        """
+        """LLM join: keeps (self, other) pairs where `condition` holds. Colliding right-side names
+        get "_right"; a self-join runs the upstream once."""
         is_self = other is self
         right_defs = self._defs if is_self else other._defs
         merged_defs = dict(self._defs)  # left fields keep their names
@@ -306,10 +270,7 @@ class PhysicalPipeline(PipelineExecution):
         reasoning_effort_override: str | None = None,
         skip_if: Callable[[dict], bool] | None = None,
     ) -> "PhysicalPipeline":
-        """
-        Chunk long fields, retrieve their most relevant chunks, then LLM-filter over just
-        those chunks. Keeps records where condition is true.
-        """
+        """Retrieve each record's most relevant chunks, then LLM-filter on just those."""
         self._check_cols_exist(depends_on, "rag_filter", "depends_on")
         self._ops.append(RagFilter(
             condition=condition, embedding_query=embedding_query, model=model, schema=self._schema,
@@ -335,10 +296,8 @@ class PhysicalPipeline(PipelineExecution):
         reasoning_effort_override: str | None = None,
         skip_if: Callable[[dict], bool] | None = None,
     ) -> "PhysicalPipeline":
-        """
-        Chunk long fields, retrieve their most relevant chunks, then LLM-derive new columns
-        (cols, same shape as sem_map) from just those chunks.
-        """
+        """Retrieve each record's most relevant chunks, then LLM-derive `cols` (as in sem_map) from
+        them."""
         self._check_cols_exist(depends_on, "rag_map", "depends_on")
         self._check_new_cols(cols, "rag_map")
         new_defs = {
@@ -368,14 +327,8 @@ class PhysicalPipeline(PipelineExecution):
         return self
 
     def map(self, udf: Callable[[dict], dict], cols: list[dict]) -> "PhysicalPipeline":
-        """
-        Deterministic (non-LLM) column derivation via UDF.
-
-        udf: callable receiving a record dict, returning a dict with the new field values.
-        cols: list of {"name": str, "type": type, "description": str}
-            The type annotation is preserved in the schema — use pz.ImageFilepath to
-            signal image columns so PZ's prompt factory encodes them for LLM calls.
-        """
+        """Non-LLM column derivation: `udf(record) -> dict` of new values. A pz.ImageFilepath column
+        type marks an image column."""
         self._check_new_cols(cols, "map")
         new_defs = {
             col["name"]: (
@@ -391,13 +344,7 @@ class PhysicalPipeline(PipelineExecution):
         return self
 
     def add_col_suffix(self, suffix: str) -> "PhysicalPipeline":
-        """Append `suffix` to every column name (a non-LLM, deterministic rename).
-
-        Useful before a join to disambiguate columns so there are no name collisions, e.g.
-            left.add_col_suffix("_dish")
-            right.add_col_suffix("_table")
-            left.join(right, lambda l, r: l["brand_dish"] == r["brand_table"])
-        """
+        """Append `suffix` to every column name, e.g. to avoid name collisions before a join."""
         renamed_defs = {f"{name}{suffix}": field_def for name, field_def in self._defs.items()}
         output_schema = _make_schema(renamed_defs)
         self._ops.append(AddColSuffix(suffix=suffix, input_schema=self._schema, output_schema=output_schema))
@@ -412,10 +359,7 @@ class PhysicalPipeline(PipelineExecution):
         condition_fn: Callable[[dict, dict], bool],
         depends_on: list[str] | None = None,
     ) -> "PhysicalPipeline":
-        """
-        Exact (non-LLM) join. Keeps pairs (self record, other record) where
-        condition_fn(left_dict, right_dict) is True.
-        """
+        """Non-LLM join: keeps (self, other) pairs where `condition_fn(left, right)` is True."""
         is_self = other is self
         right_defs = self._defs if is_self else other._defs
         merged_defs = dict(self._defs)  # left fields keep their names
@@ -456,15 +400,8 @@ class PhysicalPipeline(PipelineExecution):
         agg_funcs: list[str],
         agg_fields: list[str],
     ) -> "PhysicalPipeline":
-        """
-        Group records and aggregate.
-
-        group_by_fields: fields to group on
-        agg_funcs:       per-agg-field function — count, average, sum, min, max, list or set
-        agg_fields:      fields to aggregate (parallel to agg_funcs)
-
-        Output fields are the group_by_fields plus "<func>(<field>)" columns.
-        """
+        """Group on `group_by_fields` and apply `agg_funcs` (count, average, sum, min, max, list,
+        set) to the matching `agg_fields`, giving "<func>(<field>)" columns."""
         op = GroupBy(
             group_by_fields=group_by_fields,
             agg_funcs=agg_funcs,

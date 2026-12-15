@@ -1,7 +1,5 @@
-"""The main optimization agent: a bounded tool-loop agent that writes, executes, and
-compares physical query plans in a sandboxed environment, converging on the best
-cost/latency-quality trade-off.
-"""
+"""The optimization agent: writes, runs and compares query plans in a sandbox, and returns the best
+one."""
 
 from __future__ import annotations
 
@@ -281,32 +279,25 @@ class RAPTOR:
         self.agent_dir = agent_dir
         self.use_case = use_case
         self.results_prefix = pathlib.Path(results_prefix)
-        # When False, the agent is shown plan-level results only: no per-operator stats
-        # (`op_summary`, `op_results`) and no per-operator samples (`get_op_samples`).
+        # False hides per-operator stats and samples from the agent.
         self.per_operator_info = per_operator_info
-        # Lower-variance search: every plan is executed `executions_per_plan` times in parallel,
-        # and the agent and the exploration checker are shown the spread.
+        # Lower variance: run each plan `executions_per_plan` times and show the spread.
         self.lower_variance = lower_variance
         self.n_executions = executions_per_plan if lower_variance else 1
-        # The exploration checker reviews how well the optimization space has been explored:
-        # after every `checker_every` executions, and once when the agent tries to finish. Its
-        # model defaults to the main agent's. `max_checker_vetoes` bounds how many times it may
-        # send a final answer back, so a checker and an agent that disagree cannot deadlock.
+        # The checker reviews exploration every `checker_every` executions and at the final answer;
+        # `max_checker_vetoes` caps how often it can send the agent back.
         self.use_checker = use_checker
         self.checker_model = checker_model
         self.checker_reasoning_effort = checker_reasoning_effort
         self.checker_every = checker_every
         self.max_checker_vetoes = max_checker_vetoes
-        # Cost-aware search: the agent and the exploration checker are shown what the search is
-        # spending and the two dataset sizes, and are told to weigh the cost of ONE more plan
-        # against the full-dataset saving it would buy. Off by default so runs stay comparable.
+        # Cost-aware: show spend and dataset sizes so the agent weighs one more plan's cost. Off by
+        # default.
         self.cost_aware_opt = cost_aware_opt
         self.max_steps = max_steps
         self.max_recover_retries = max_recover_retries
         self.context_budget_chars = context_budget_chars
-        # Only what BASE_BUILTIN_MODULES (local_python_executor) does not already grant --
-        # the executor unions the two, so re/random/datetime/time/collections/itertools/math/
-        # statistics are available to plan code without being listed here.
+        # On top of BASE_BUILTIN_MODULES, which already grants re, math, collections, etc.
         self.authorized_imports = authorized_imports or [
             "json", "palimpzest", "pandas", "numpy"
         ]
@@ -318,9 +309,7 @@ class RAPTOR:
         self.reasoning_steps: list[str | None] = []
         self.trajectory_steps: list[dict] = []
         self._pending_images: list[dict] = []  # base64 images staged by explore_images
-        # Per-run bookkeeping the teardown needs when the search dies mid-loop (see
-        # _save_unfinished_run). `_ctx` is what `_setup_run` wired up; `_run_saved` records
-        # whether the teardown has already run, so it happens exactly once either way.
+        # Teardown state if the search dies mid-loop; `_run_saved` makes the teardown run once.
         self._ctx: "_RunContext | None" = None
         self._run_saved: bool = False
         self._current_step: int = 0
@@ -328,14 +317,14 @@ class RAPTOR:
         self.agent_cost_usd: float = 0.0
         self.opt_latency: float = 0.0
         self.execution_cost_usd: float = 0.0
-        # The benchmark scorer's own LLM spend over the search; tracked, never an optimization cost.
+        # The scorer's own LLM spend; tracked, never an optimization cost.
         self.quality_judge_search_cost_usd: float = 0.0
         self.checker_cost_usd: float = 0.0
         self.checker_checks: list[dict] = []
         self.checker_vetoes: int = 0
-        # Total opt cost as of the end of the previous step, so each step's own cost is a delta.
+        # Opt cost at the end of the previous step, so each step's cost is a delta.
         self._prev_opt_cost: float = 0.0
-        # What each plan cost the search to write and execute (see `_attribute_plan_costs`).
+        # Each plan's share of the search cost (see `_attribute_plan_costs`).
         self.plan_search_cost: dict[str, float] = {}
         self._prev_plan_cost_base: float = 0.0
         self._step_plans: dict = {}
@@ -350,10 +339,7 @@ class RAPTOR:
             print(msg)
 
     def _run_artifact(self, subdir: str, query_info: dict, suffix: str) -> pathlib.Path:
-        """`{results_prefix}/{subdir}/Q{id}_{runcount}{suffix}`, with the directory created.
-
-        Every per-run artifact is one of these, so the layout is stated once rather than
-        re-derived by each writer."""
+        """`{results_prefix}/{subdir}/Q{id}_{runcount}{suffix}`, with the directory created."""
         out_dir = self.results_prefix / subdir
         out_dir.mkdir(parents=True, exist_ok=True)
         return out_dir / f"{run_key(query_info['query_id'], query_info.get('runcount'))}{suffix}"
@@ -370,10 +356,8 @@ class RAPTOR:
     def _merge_sub_agent_trajectory(
         self, agent: Any, label: str, step: int, consumed: int
     ) -> int:
-        """Interleave a sub-agent's new trajectory rows into the MAIN trajectory so every agent
-        in a run is saved together in one file. Rows produced while handling main step `step`
-        are labeled `"{step}[{label}]-{k}"` (k = 1..N) so the ordering reads naturally.
-        Returns the updated `consumed` index into `agent.trajectory_steps`."""
+        """Interleave a sub-agent's new trajectory rows into the main trajectory, labeled
+        `"{step}[{label}]-{k}"`. Returns the updated `consumed` index."""
         if agent is None:
             return consumed
         new_rows = agent.trajectory_steps[consumed:]
@@ -384,9 +368,8 @@ class RAPTOR:
         return len(agent.trajectory_steps)
 
     def _save_exploration_checks(self, query_info: dict) -> None:
-        """Dump every exploration-checker verdict of this run to
-        {results_prefix}/exploration_check/Q{id}_{rc}.json, so what the checker saw and what
-        it asked for can be read back without parsing the trajectory."""
+        """Write this run's exploration-checker verdicts to
+        exploration_check/Q{id}_{runcount}.json."""
         if not self.checker_checks:
             return
         out = self._run_artifact("exploration_check", query_info, ".json")
@@ -397,8 +380,8 @@ class RAPTOR:
         self, results: ResultsStore, query_info: dict, final_answer: dict | None = None,
         results_agg: ResultsStore | None = None,
     ) -> None:
-        """Dump the accumulated plan-level results table to CSV, plus the per-plan aggregate
-        table when plans were executed several times."""
+        """Write the plan-level results table, plus per-plan aggregates when plans ran several
+        times."""
         if not results.rows:
             return
         out = self._run_artifact("metrics", query_info, "_results.csv")
@@ -494,36 +477,26 @@ class RAPTOR:
         op_results: ResultsStore,
         query_info: dict,
     ) -> _RunContext:
-        """Wire up everything the loop needs and reset per-run state.
-
-        Patches litellm→OpenRouter, builds the quality evaluator, seeds the sandbox
-        variables + tools, constructs the exploration checker, builds the system prompt, and
-        resets `self.messages`/cost accumulators. Returns the handful of objects `run`'s loop
-        consumes.
-        """
+        """Set up the run's evaluator, sandbox, tools, checker and system prompt."""
         patch_litellm_routing()
 
         from raptor.local_python_executor import LocalPythonExecutor
 
         plan_codes: dict = {}  # populated by WritePlanTool; shared with ExecutePlanTool
         data_dir = query_info["data_dir"]
-        # The dataset's row-identifier column, declared by the benchmark (see run_opt.py).
-        # Image files always follow <data_dir>/<image_subdir>/<id_col>.jpg.
+        # Images live at <data_dir>/<image_subdir>/<id_col>.jpg.
         id_col = query_info.get("id_col", "idx")
         image_subdir = query_info.get("image_subdir", "images")
 
         quality_evaluator = None
         quality_evaluator_cls = query_info.get("quality_evaluator_cls")
         if quality_evaluator_cls is not None:
-            # Fatal on purpose. Without an evaluator every plan scores NaN and the full-dataset
-            # evaluation skips itself, so the run would spend its whole budget and produce no
-            # quality number anywhere -- better to stop here than to find that out afterwards.
+            # Fatal: without an evaluator every plan scores NaN and the run produces no quality.
             try:
                 quality_evaluator = quality_evaluator_cls(
                     query_id=query_info["query_id"],
                     use_case=query_info["use_case"],
-                    # A benchmark without a scale-factor axis passes None; its adapter absorbs
-                    # the keyword it has no use for (see CUAD's QualityEvaluator.__init__).
+                    # None for benchmarks without a scale factor.
                     scale_factor=query_info.get("scale_factor"),
                     subset_path=query_info["subset_path"],
                     # The search scores against the oracle's labels when there are some.
@@ -549,11 +522,7 @@ class RAPTOR:
             return pd.read_csv(os.path.join(data_dir, filename))
 
         def add_image_data(pipeline: PhysicalPipeline, col_name: str = "image_file_path"):
-            # `col_name` is the NEW image column being added; the on-disk path is built from the
-            # fixed naming convention (<image_subdir>/<row[id_col]>.jpg).
-            # `col_name` MUST NOT collide with an existing column (e.g. the id column). PZ's convert
-            # only generates fields not already present on the record, so a colliding name produces
-            # an empty field_answers and raises `max() iterable argument is empty` on every row.
+            # `col_name` must be new: reusing a column name makes PZ's convert fail on every row.
             pipeline.map(
                 udf=lambda row: {col_name: os.path.join(data_dir, image_subdir, row_id_str(row[id_col]) + ".jpg")},
                 cols=[{"name": col_name, "type": pz.ImageFilepath, "description": ""}],
@@ -563,24 +532,15 @@ class RAPTOR:
         source_csv = os.path.basename(query_info["dataset_path"])
 
         def explore_data(filename: str, subset: bool = False) -> pd.DataFrame:
-            # Direct full-CSV read for the MAIN loop's data exploration ONLY. Returns the whole
-            # table (unlike the row-capped explore_sample tool) so the agent can compute aggregate
-            # statistics — keyword/keyphrase frequencies, value distributions, class balance — to
-            # judge filter selectivity, join input sizes, and how rare a search target is. It is
-            # deliberately NOT exposed to plan code (see plan_variables / plan_executor below), so
-            # query plans can never depend on directly scanning the dataset.
-            # subset=True returns the optimization subset (the rows execute_plan runs on), so the
-            # agent can compare its composition against the full table.
+            # Full-table reader for the agent's own exploration; plan code cannot call it.
             if subset:
                 if filename != source_csv:
                     raise ValueError(f"The optimization subset is sampled from {source_csv!r} only.")
                 return load_subset(query_info["subset_path"], pd.read_csv(os.path.join(data_dir, filename)))
             return pd.read_csv(os.path.join(data_dir, filename))
 
-        # Main-loop sandbox variables: inspection stores + operator introspection + direct CSV
-        # access for data exploration (explore_data). Intentionally EXCLUDES the plan-building
-        # helpers (load_data/add_image_data/PhysicalPipeline/pz) — those live only in the minimal
-        # plan-construction sandbox below.
+        # Main-loop sandbox: inspection stores, operator introspection and explore_data, no
+        # plan-building helpers.
         variables = {
             "explore_data": explore_data,
             "plans": plans,
@@ -591,17 +551,12 @@ class RAPTOR:
         }
         if self.per_operator_info:
             variables["op_results"] = op_results
-        # One row per execute_plan call, aggregated over that call's executions. Filled (and
-        # shown to the agent) only in a lower-variance run.
+        # One row per execute_plan call; shown only in lower-variance runs.
         plan_results_agg = ResultsStore([])
         if self.lower_variance:
             variables["plan_results_agg"] = plan_results_agg
 
-        # Minimal sandbox variables for WritePlanTool: only what plan CODE needs to construct a
-        # PhysicalPipeline — the source-table reader (required by PhysicalPipeline.__init__ for
-        # schema inference), the image helper, the pipeline class, and palimpzest (pz.Model /
-        # pz.ImageFilepath), `re` for regex UDFs, and the list helpers for UDFs over typed columns.
-        # No results stores, no operator introspection, no explore_data.
+        # Tools for plan code to build a PhysicalPipeline.
         plan_variables = {
             "load_data": load_data,
             "add_image_data": add_image_data,
@@ -612,12 +567,9 @@ class RAPTOR:
             "keys_by_items": keys_by_items,
         }
 
-        # Buffer of base64 image parts staged by explore_images; drained by the run loop, which
-        # describes them (via a cheap vision model) into this step's textual observation. Images are
-        # NOT forwarded to the main agent as pixels — explore_images is a one-step describe-only tool.
+        # Images staged by explore_images; the loop describes them as text, never forwards pixels.
         self._pending_images: list[dict] = []
-        # Dedicated cheap vision model for image descriptions, kept separate from the (possibly
-        # pricey) main-agent model so exploring images stays cheap.
+        # A separate cheap vision model, so image exploration stays cheap.
         self._image_describer = RoutedClient(self.image_describer_model, reasoning_effort="low")
 
         base_tools = [
@@ -647,8 +599,7 @@ class RAPTOR:
                 per_operator_info=self.per_operator_info,
                 n_executions=self.n_executions,
                 plan_results_agg=plan_results_agg,
-                # Repeated executions run on fresh copies of the plan, built from its code the
-                # same way the final full-dataset runs rebuild it.
+                # Repeats run on fresh pipelines rebuilt from the plan's code.
                 rebuild_pipeline=lambda name: self._fresh_pipeline(name, plan_codes),
                 id_col=id_col,
             ),
@@ -658,27 +609,19 @@ class RAPTOR:
         executor = LocalPythonExecutor(additional_authorized_imports=self.authorized_imports)
         executor.send_variables(variables)
 
-        # Separate, minimal sandbox for plan CONSTRUCTION. WritePlanTool executes plan code here,
-        # so plan code sees only the pipeline-building helpers — never the results stores or
-        # explore_data. This keeps query plans from depending on direct dataset access.
+        # Separate minimal sandbox for plan construction, so plans cannot read results or the
+        # dataset directly.
         plan_executor = LocalPythonExecutor(additional_authorized_imports=self.authorized_imports)
         plan_executor.send_variables(plan_variables)
-        # Install the base Python builtins (float/int/str/len/... from BASE_PYTHON_TOOLS) so plan
-        # UDFs can type-cast, e.g. `map(lambda row: {"p": float(row["price"])}, ...)`. Passing {}
-        # means NO agent tools leak into plan code — send_tools sets static_tools to
-        # {} | BASE_PYTHON_TOOLS | additional_functions.
+        # Builtins only (float, int, len, ...) and no agent tools, so UDFs can type-cast.
         plan_executor.send_tools({})
         write_plan_tool = WritePlanTool(plan_codes, plans=plans, executor=plan_executor)
-        # Kept so _run_final_evaluation can re-instantiate a fresh pipeline from a plan's source code
-        # (rebuilding for each repeated final run keeps runs independent).
+        # Used to rebuild a fresh pipeline for each final run.
         self._plan_executor = plan_executor
-        # Kept for the same reason: the full-dataset evaluation scores through this same object,
-        # so search-time and final quality go through one flow (the adapter's own score_plan and
-        # has_ground_truth) instead of the engine reassembling the steps itself.
+        # The final evaluation scores through this same object as the search.
         self._quality_evaluator = quality_evaluator
 
-        # The exploration checker reviews the SEARCH -- which optimizations have been tried --
-        # not any individual plan.
+        # The checker reviews the search (what was tried), not individual plans.
         checker: ExplorationCheckerAgent | None = None
         if self.use_checker:
             checker_model = self.checker_model or getattr(self.llm, "model", None)
@@ -722,9 +665,7 @@ class RAPTOR:
         self.plan_search_cost = {}
         self._prev_plan_cost_base = 0.0
         self._step_plans, self._step_plans_before, self._step_rows_before = {}, {}, 0
-        # Row counts, not line counts: CUAD contract text carries embedded newlines. Both feed
-        # the per-step budget footer, which is what lets the agent scale a subset saving to the
-        # full dataset it will finally run on.
+        # Row counts, not line counts (CUAD text has newlines); scales costs in the budget footer.
         self._subset_n = len(pd.read_csv(query_info["subset_path"]))
         self._dataset_n = len(pd.read_csv(query_info["dataset_path"]))
         self._log(f"\n=== system prompt ({len(system)} chars) ===\n{system}\n")
@@ -750,20 +691,8 @@ class RAPTOR:
             self.checker_checks = list(checker.checks)
 
     def _run_config(self) -> dict:
-        """Per-LLM-actor settings and spend, grouped by WHO spent it.
-
-        One block per actor that runs a model during the search -- the core agent doing the
-        plan search and the exploration checker reviewing it -- each carrying that actor's model, how it was configured, and what it cost. Keeping
-        the dollars next to the model that spent them is what makes a run's cost readable
-        after the fact.
-
-        The one search cost that is NOT here is `subset_execution_cost`: executing candidate
-        plans on the subset is not an actor, it is the work being measured. `_total_opt_cost`
-        adds it back.
-
-        Recorded identically in the final answer and in metrics/final_eval.json, so the two
-        can never disagree about how a run was set up or what it spent.
-        """
+        """Each LLM actor's model, settings and spend, saved in the final answer and
+        final_eval.json."""
         return {
             "core_agent": {
                 "model": getattr(self.llm, "model", None),
@@ -787,10 +716,8 @@ class RAPTOR:
         }
 
     def _quality_judge_entry(self) -> dict:
-        """The benchmark scorer's own LLM -- the quality judge, for a metric that is itself
-        LLM-judged -- and what it spent scoring the search's plans. Kept apart from the actors in
-        `_run_config` because it is not part of the search: it never enters `_total_opt_cost`.
-        Each runK block carries its own quality_judge_cost. Empty for a benchmark with no judge."""
+        """The quality judge's model and spend on the search's plans; not part of `_total_opt_cost`.
+        Empty without a judge."""
         judge = getattr(getattr(self, "_quality_evaluator", None), "quality_judge", None)
         if judge is None:
             return {}
@@ -801,11 +728,8 @@ class RAPTOR:
         }}
 
     def _total_opt_cost(self) -> float:
-        """Every dollar the SEARCH spent: each actor's LLM spend (core agent, exploration
-        checker) plus executing candidate plans on the subset.
-
-        Excludes running the CHOSEN plan on the full dataset at the end -- that is the cost of
-        using the result, not of finding it, and is reported per run under runK."""
+        """Search cost: agent and checker LLM spend plus subset executions (excludes final
+        full-dataset runs)."""
         return round(
             self.agent_cost_usd
             + self.checker_cost_usd
@@ -816,24 +740,15 @@ class RAPTOR:
     def _cost_snapshot(
         self, ctx: "_RunContext", plan_results: ResultsStore, *, commit: bool = True
     ) -> dict:
-        """What the search has spent as of right now, and what the step just finished cost.
-
-        `_account_costs` assigns rather than accumulates, so calling it every step is just a
-        re-read of the same live counters the teardown reads -- there is no second accumulator
-        to keep in sync, and the total here is the same `_total_opt_cost` that lands in
-        metrics/final_eval.json.
-
-        `commit=False` reads without closing the step, for a sub-agent that is about to run and
-        so cannot be shown its own cost: the step stays open and whatever that sub-agent spends
-        still lands in this step's delta when the step is finally committed."""
+        """Spend so far and the cost of the step just finished; `commit=False` reads without closing
+        the step."""
         self._account_costs(plan_results, ctx.quality_evaluator, ctx.checker)
         self._attribute_plan_costs(plan_results)
         total = self._total_opt_cost()
         step_cost = total - self._prev_opt_cost
         if commit:
             self._prev_opt_cost = total
-            # Recorded whether or not the run is cost-aware: this is what makes the two arms of
-            # a cost-aware/not comparison readable step by step, after the fact.
+            # Recorded even when not cost-aware, so both arms compare step by step.
             self.trajectory_steps[-1]["step_cost_usd"] = round(step_cost, 6)
             self.trajectory_steps[-1]["total_opt_cost_usd"] = total
         return {
@@ -843,16 +758,14 @@ class RAPTOR:
         }
 
     def _start_step_attribution(self, plans: dict, plan_results: ResultsStore) -> None:
-        """Remember which plans exist and how many executions there are as this step begins, so
-        `_attribute_plan_costs` can tell which plans the step wrote or executed."""
+        """Snapshot plan and execution counts at step start, for `_attribute_plan_costs`."""
         self._step_plans = plans
         self._step_plans_before = dict(plans)
         self._step_rows_before = len(plan_results.rows)
 
     def _attribute_plan_costs(self, plan_results: ResultsStore) -> None:
-        """Bill the core agent and subset-execution spend since the last call to the plans
-        this step wrote (write_plan stores a new entry) or executed, split evenly. A step that
-        touched no plan bills nothing; checker spend is never billed to a plan."""
+        """Split the core agent and subset-execution spend since the last call evenly over the plans
+        this step wrote or executed. Checker spend is never billed to a plan."""
         base = self.agent_cost_usd + self.execution_cost_usd
         delta = base - self._prev_plan_cost_base
         self._prev_plan_cost_base = base
@@ -864,11 +777,7 @@ class RAPTOR:
             self.plan_search_cost[name] = self.plan_search_cost.get(name, 0.0) + delta / len(touched)
 
     def _cost_footer(self, budget: dict) -> str:
-        """The budget line appended to every observation in a cost-aware run.
-
-        The two sizes appear without their ratio on purpose: the subset is relevance-sampled, so
-        (dataset_n / subset_n) is an UPPER BOUND on the real scale factor, and printing it would
-        invite the very multiplication the system prompt tells the agent not to do."""
+        """The budget line appended to each observation in a cost-aware run."""
         if not self.cost_aware_opt:
             return ""
         return (
@@ -879,11 +788,7 @@ class RAPTOR:
         )
 
     def _observe(self, obs: str, log_prefix: str = "") -> None:
-        """Hand one observation to the agent: message history, trajectory row, and the log.
-
-        The console gets the stamped header instead of the observation's own
-        "Observation (step N):" first line; what the agent sees is untouched.
-        """
+        """Pass one observation to the agent and record it in the trajectory and log."""
         self.messages.append({"role": "user", "content": obs})
         self.trajectory_steps[-1]["observation"] = obs
         marker = f"Observation (step {self._current_step}):"
@@ -893,14 +798,8 @@ class RAPTOR:
         )
 
     def _budget_turn(self, ctx: "_RunContext", plan_results: ResultsStore) -> None:
-        """Close the step with the budget line, as the LAST thing the agent sees before its next
-        turn.
-
-        Last, not folded into the observation, because the exploration checker runs AFTER the
-        observation is handed over: closing the step here is what bills its spend to the step
-        that actually triggered it, instead of to the next one. The step is committed either
-        way -- when the run is not cost-aware, only the trajectory columns are written and the
-        agent is shown nothing."""
+        """Close the step with the budget line, after the checker runs, so its spend is billed to
+        this step."""
         budget = self._cost_snapshot(ctx, plan_results)
         footer = self._cost_footer(budget)
         if not footer:
@@ -924,38 +823,8 @@ class RAPTOR:
         sampler: DataSampler | None = None,
         oracle: OracleLabel | None = None,
     ) -> Any:
-        """Search for the best plan and return the JSON final answer.
-
-        The optimization subset plans execute on comes from `subset_path`, an existing subset
-        CSV, or is built before the search by `sampler`. Pass one or neither, not both. With
-        neither, a `DataSampler` with default settings builds it under
-        `{results_prefix}/sampling/`.
-
-        With `oracle`, the search scores plans against the oracle's labels for the subset instead of
-        `gt_path`; the final full-dataset evaluation still uses `gt_path`.
-
-        `query_info` carries everything benchmark-specific the run needs; run_opt.py assembles it.
-        The keys read here:
-            use_case, query_id, scale_factor  identify the query
-            runcount                          which repeat of it this is; keys every artifact
-            eval_metric                       e.g. "f1-score"; explains the metric in the briefing
-            data_dir, dataset_path, gt_path, id_col, image_subdir
-            subset_gt_path                    ground truth the search scores against, when not
-                                              gt_path (set from `oracle`, or by the caller)
-            modalities                        e.g. ["text", "image"]; what a sampler scores
-                                              (default ["text"])
-            quality_evaluator_cls             the benchmark's QualityEvaluator subclass
-            run_final_eval                    execute the chosen plan on the FULL dataset at the
-                                              end (default True); False = search only
-            num_final_eval_runs               how many times, fresh pipeline each
-
-        An ERROR inside the search is re-raised, but only after what the run already did is
-        written to disk: a run that spent money on plans should leave a record of it either way.
-        An INTERRUPT is not -- Ctrl-C (KeyboardInterrupt) and SystemExit derive from
-        BaseException rather than Exception, so the `except` below does not see them and they
-        propagate with nothing written. Stopping a run by hand means abandoning it, and a
-        half-run left in results/ next to real ones is worse than no record at all.
-        """
+        """Search for the best plan and return the final answer. Pass `subset_path` or `sampler`,
+        not both; `oracle` replaces the subset ground truth during the search."""
         query_info = query_info if query_info is not None else {}
         query_info = {
             **query_info,
@@ -976,8 +845,8 @@ class RAPTOR:
         self, task: str, query_info: dict, subset_path: str | pathlib.Path | None,
         sampler: DataSampler | None,
     ) -> pathlib.Path:
-        """The optimization subset the search runs on: `subset_path` as given, or the one
-        `sampler` (default settings when None) builds now from the query's dataset."""
+        """The subset path as given, or the one `sampler` (default settings when None) builds
+        now."""
         if subset_path is not None and sampler is not None:
             raise ValueError("RAPTOR.run takes subset_path or sampler, not both")
         if subset_path is not None:
@@ -995,12 +864,11 @@ class RAPTOR:
             query_id=query_info["query_id"],
             use_case=query_info["use_case"],
             query_text=task,
-            # Ids read as str so they never round-trip through float.
+            # Ids as str so they never round-trip through float.
             df=pd.read_csv(query_info["dataset_path"], dtype={id_col: str}),
             id_col=id_col,
             image_dir=image_dir if "image" in modalities else None,
-            # An image-only query's table carries no scorable text, so BM25 and the keyphrase
-            # matcher have nothing to read and the dense score rides on the image alone.
+            # Image-only queries have no text to score.
             text_cols=None if "text" in modalities else [],
             out_dir=self.results_prefix / "sampling",
         ).subset_path
@@ -1032,13 +900,7 @@ class RAPTOR:
     def _save_unfinished_run(
         self, exc: Exception, plans: dict, plan_results: ResultsStore, query_info: dict
     ) -> None:
-        """Run the normal teardown for a search that failed part-way through.
-
-        Reached only from `run`'s except branch, and so only for a real error -- never for a
-        Ctrl-C. Both ordinary exits return through `_finish_run` themselves, and `_run_saved`
-        keeps a teardown that raised from being retried here. Nothing in here may raise -- the
-        original exception is what the caller needs to see.
-        """
+        """Save a search that failed partway. Never raises."""
         ctx = self._ctx
         if ctx is None or self._run_saved:
             return
@@ -1065,28 +927,22 @@ class RAPTOR:
         *,
         query_info: dict,
     ) -> Any:
-        """Bounded tool loop over `plans`/`plan_results`/`op_results`, returning the JSON final
-        answer. `_setup_run` does all the wiring; this method is just the step loop."""
-        # Opened before setup so a setup failure is logged too. `start_run` is also what sets
-        # the elapsed-time origin every agent's step headers are stamped against.
+        """The step loop; `_setup_run` does the wiring."""
+        # Opened before setup so setup failures are logged; also sets the elapsed-time origin.
         optimization_start = run_log.start_run(
             self._run_artifact("error_logs", query_info, ".txt"),
             f"Q{query_info.get('query_id')} rc={query_info.get('runcount')} "
             f"{self.use_case} {self.agent_dir}",
         )
         self._optimization_start = optimization_start
-        # Cleared before setup, not after: a run whose setup fails has nothing to save, and a
-        # previous run's context must never be mistaken for this one's.
+        # Cleared before setup, so a failed setup never saves a previous run's context.
         self._ctx, self._run_saved, self._current_step = None, False, 0
 
         ctx = self._setup_run(task, plans, plan_results, op_results, query_info)
-        # Only what the loop itself touches is unpacked; everything the teardown needs
-        # (quality_evaluator, plan_codes) is read off `ctx` in `_finish_run`.
         executor, system, checker = ctx.executor, ctx.system, ctx.checker
 
         checker_consumed = 0  # exploration-checker trajectory rows already merged into the main one
-        # One entry per execute_plan call: a lower-variance run appends several plan_results
-        # rows per call, but exploring the space means running plans, not repeating them.
+        # One entry per execute_plan call, not per repeated execution.
         plan_calls = ctx.plan_results_agg if self.lower_variance else plan_results
         checked_plan_rows = len(plan_calls.rows)  # plans executed as of the last exploration check
         step = 0
@@ -1123,10 +979,9 @@ class RAPTOR:
                 continue
 
             if parsed.code is None:  # final answer
-                # Before accepting it, let the exploration checker look at what was actually
-                # tried. A veto sends the agent back to keep searching -- but only while there
-                # are steps left to act on the suggestion, and only up to `max_checker_vetoes`
-                # times, so a checker and an agent that disagree can never deadlock.
+                # Let the checker review first; it may send the agent back while steps remain, at
+                # most
+                # `max_checker_vetoes` times.
                 steps_left = self.max_steps - step
                 if (
                     checker is not None
@@ -1155,11 +1010,10 @@ class RAPTOR:
                             f"{self.max_checker_vetoes}]\n{veto}"
                         )
                         self._log(veto)
-                        # Being sent back to search is exactly when the price of one more plan
-                        # matters, so a vetoed step closes with the budget line like any other.
+                        # A vetoed step also closes with the budget line.
                         self._budget_turn(ctx, plan_results)
-                        # Merge only AFTER this step's own row has been written: merging appends
-                        # the checker's rows, which would otherwise occupy the [-1] slot.
+                        # Merge after this step's row is written, or the checker's rows take the
+                        # [-1] slot.
                         checker_consumed = self._merge_sub_agent_trajectory(
                             checker, "exploration_checker", step, checker_consumed
                         )
@@ -1178,8 +1032,8 @@ class RAPTOR:
             try:
                 out = executor(parsed.code)
             except Exception as e:
-                # The observation the agent sees is clipped; the log keeps the whole thing,
-                # plus the traceback and the code block, neither of which survives otherwise.
+                # The agent sees a clipped observation; the log keeps it whole, with traceback and
+                # code.
                 run_log.log_error(
                     "exec", f"{type(e).__name__}: {e}", content=parsed.code, exc=e
                 )
@@ -1192,18 +1046,14 @@ class RAPTOR:
 
             obs = self._format_observation(step, out)
             if self._pending_images:
-                # explore_images staged images this step. Describe them with the cheap vision model
-                # and fold the description into THIS step's textual observation. The pixels are NOT
-                # forwarded to the main agent — this is a one-step, describe-only exploration.
+                # Describe staged images as text in this step's observation.
                 shown_ids = [img["id"] for img in self._pending_images]
                 description = self._describe_images(self._pending_images)
                 self._pending_images.clear()
                 obs = f"{obs}\n\nImage descriptions (auto-generated) for ids {shown_ids}:\n{description}"
             self._observe(obs)
 
-            # Every `checker_every` executions, review how well the optimization space has been
-            # explored and pass any gap back to the agent as ordinary feedback. Counted in
-            # EXECUTIONS, not steps: exploring the space means running plans, not writing them.
+            # Every `checker_every` executions (not steps), run the checker and pass any gap back.
             if checker is not None and len(plan_calls.rows) - checked_plan_rows >= self.checker_every:
                 checked_plan_rows = len(plan_calls.rows)
                 check = checker.check(
@@ -1223,18 +1073,15 @@ class RAPTOR:
                     )
                     self._log(check_obs)
 
-            # Close the step only now: the exploration check above spends, and was triggered by
-            # THIS step.
+            # Close the step after the checker, which this step triggered and paid for.
             self._budget_turn(ctx, plan_results)
 
-            # interleave any exploration-checker rows generated during this step into the shared
-            # trajectory
+            # Merge this step's checker rows into the trajectory.
             checker_consumed = self._merge_sub_agent_trajectory(
                 checker, "exploration_checker", step, checker_consumed
             )
 
-        # out of steps — one forced terminal turn. The exploration checker is deliberately NOT
-        # consulted here: there are no steps left to act on anything it might ask for.
+        # Out of steps: one forced final turn, without the checker (no steps left to act on it).
         result = self._terminal_turn(system)
         self.opt_latency = time.time() - optimization_start
         return self._finish_run(
@@ -1253,15 +1100,8 @@ class RAPTOR:
         *,
         checker_consumed: int = 0,
     ) -> Any:
-        """Roll up costs, annotate the final answer, and save everything the run produced.
-
-        Both ways out of the loop -- an accepted final answer, or the forced terminal turn after
-        the step budget runs out -- end here, so a run that ran out of steps is recorded exactly
-        like one that finished on its own. That includes `final_selected` in the results table,
-        which needs the final answer and so was previously missing from every out-of-steps run.
-
-        `self.opt_latency` is set by the caller: it ends at the accepted answer, not here.
-        """
+        """Calculate total costs, annotate the final answer, and save the run, whether it finished
+        or ran out of steps."""
         self._run_saved = True
         self._account_costs(plan_results, ctx.quality_evaluator, ctx.checker)
         self.quality_judge_search_cost_usd = float(
@@ -1290,12 +1130,7 @@ class RAPTOR:
 
     # -- helpers -----------------------------------------------------------
     def _describe_images(self, images: list[dict]) -> str:
-        """Generate a textual description of the staged explore_images pictures.
-
-        Uses a dedicated cheap vision model (`_image_describer`, `image_describer_model`) so image
-        exploration stays inexpensive regardless of the main-agent model. The description is shown in
-        THIS step's observation and persisted in the trajectory; the pixels themselves are not
-        forwarded to the main agent. Cost is billed to agent_cost_usd, matching normal LLM steps."""
+        """Describe the staged images with the cheap vision model; billed to agent cost."""
         content: list[dict] = [{
             "type": "text",
             "text": f"Describe each of these {len(images)} image(s), one short line each, prefixed with its id:",
@@ -1373,8 +1208,7 @@ class RAPTOR:
         return self._clip_observation("\n\n".join(parts))
 
     def _clip_observation(self, obs: str) -> str:
-        """Cap any observation — successful output OR an error message — at the context budget.
-        Error text interpolates offending values, so it can be just as large as a result."""
+        """Cap any observation, including errors, at the context budget."""
         limit = self._OBS_CHAR_LIMIT
         if len(obs) <= limit:
             return obs
@@ -1385,9 +1219,8 @@ class RAPTOR:
         return obs[:limit] + f"\n\n[output truncated — {len(obs) - limit} chars omitted.{hint}]"
 
     def _fresh_pipeline(self, plan_name: str, plan_codes: dict | None):
-        """Re-instantiate a FRESH PhysicalPipeline from a plan's source code via the plan-construction
-        executor, so each repeated final run is fully independent (no join accumulation or other
-        operator state carried across runs). Returns None if the code or executor is unavailable."""
+        """Rebuild a fresh PhysicalPipeline from a plan's code, so repeated final runs share no
+        operator state. None if unavailable."""
         code = (plan_codes or {}).get(plan_name)
         executor = getattr(self, "_plan_executor", None)
         if code is None or executor is None:
@@ -1411,22 +1244,7 @@ class RAPTOR:
         plan_codes: dict | None = None,
         plan_results: "ResultsStore | None" = None,
     ) -> None:
-        """Run the agent-selected plan on the full dataset vs. real ground truth; append to metrics JSON.
-
-        The chosen plan is re-run `num_final_eval_runs` times (each a fresh pipeline) to average out LLM
-        stochasticity. The metrics entry keeps the agent-search-level fields once, with per-run
-        full-dataset execution metrics nested under run1/run2/…; raw output of run k is saved as
-        Q{query_id}_{runcount}_{k}.csv.
-
-        `query_info["run_final_eval"]` (default True) gates only the full-dataset EXECUTION — the
-        expensive half. With it False the search still records its metrics entry (agent cost/latency,
-        plans written/executed, run config), just with no runK blocks.
-
-        Everything that can go wrong here concerns the full-dataset runs only, so none of it
-        returns early: the metrics entry is written either way, carrying the search-level fields
-        with no runK blocks. The search is what cost the money, and losing its record because the
-        agent named a plan that does not exist -- or because a ground-truth file is missing --
-        leaves no trace of a run that really happened."""
+        """Run the chosen plan on the full dataset and record its metrics."""
         query_id = query_info["query_id"]
         scale_factor = query_info.get("scale_factor")
         runcount = query_info.get("runcount")
@@ -1461,12 +1279,8 @@ class RAPTOR:
         plan_codes: dict | None,
         run_suffix: str,
     ) -> "tuple[dict[str, dict], str, int] | None":
-        """Execute the chosen plan on the FULL dataset `num_final_eval_runs` times (fresh pipeline
-        each), scored against the benchmark's real ground truth.
-
-        Returns (per-run metrics keyed run1/run2/…, metric type, number of runs attempted), or None
-        when the evaluation cannot be set up at all (no gt_path, no ground-truth file, no quality
-        evaluator). The caller still records the run either way — only the runK blocks are lost."""
+        """Run the chosen plan `num_final_eval_runs` times on the full dataset; None if it cannot be
+        scored."""
         gt_path_str = query_info.get("gt_path")
         if not gt_path_str:
             self._log("[final_eval] no gt_path in query_info — skipping")
@@ -1476,9 +1290,7 @@ class RAPTOR:
 
         import pandas as pd
 
-        # The benchmark declares the ground-truth FILE (benchmark.yaml's ground_truth_path),
-        # rather than the engine assuming a {dir}/Q{id}.csv naming convention -- CUAD's is a
-        # single file covering every query, under a different name entirely.
+        # The benchmark declares the ground-truth file; CUAD uses one file for all queries.
         gt_path = pathlib.Path(gt_path_str)
         if not gt_path.exists():
             self._log(f"[final_eval] ground truth not found at {gt_path} — skipping")
@@ -1487,19 +1299,14 @@ class RAPTOR:
         raw_results_dir = self.results_prefix / "raw_results"
         raw_results_dir.mkdir(parents=True, exist_ok=True)
 
-        # Score through the run's QualityEvaluator -- the same object, and the same adapter
-        # methods, the search loop scores with, against the benchmark's ground truth (gt_path).
+        # Score through the same QualityEvaluator as the search, against gt_path.
         evaluator = getattr(self, "_quality_evaluator", None)
         if evaluator is None:
             self._log("[final_eval] no quality evaluator — skipping")
             return
-        # These runs are on the FULL dataset, not the optimization subset, so a benchmark whose
-        # scorer measures over a document population must score over the full dataset's
-        # documents -- otherwise a document the plan dropped would not be counted against it.
+        # Score over the full dataset's documents, so dropped documents count against the plan.
         population_path = query_info.get("dataset_path")
-        # Loaded once and reused across every repeated final run. A benchmark that scores from
-        # the ground-truth FILE ignores this frame; has_ground_truth below decides whether the
-        # form it does consume is actually there.
+        # Loaded once for all final runs; file-based scorers ignore it.
         try:
             gt_df = pd.read_csv(gt_path)
         except Exception as e:
@@ -1516,11 +1323,10 @@ class RAPTOR:
             self._log(f"[final_eval] plan {best_name!r} no longer contains {dropped}: its prompts "
                       "state counts that do not follow the dataset it runs on")
         for final_run in range(1, n_runs + 1):
-            # Rebuild a fresh pipeline from the plan code so this run is independent of prior runs.
+            # A fresh pipeline per run, so runs are independent.
             pipeline = self._fresh_pipeline(best_name, plan_codes)
             if pipeline is None:
-                # Could not rebuild (missing code/executor): fall back to the stored pipeline. Fine
-                # for a single run; repeated runs of a join plan could carry over accumulated state.
+                # Fallback: the stored pipeline; repeated join runs could carry over state.
                 pipeline = plans[best_name]["plan"]
             self._log(f"[final_eval] running {best_name!r} on full dataset (run {final_run}/{n_runs})...")
             try:
@@ -1538,13 +1344,7 @@ class RAPTOR:
             self._log(f"[final_eval] raw results (run {final_run}) → {raw_results_dir / f'{raw_name}.csv'}")
             eval_df = evaluator.normalize(results_df)
 
-            # Wall-clock latency of the full run. plan_dict["latency_s"] is time.time()-based
-            # (see PhysicalPipeline.run), so it reflects real elapsed time with the join/convert
-            # parallelism. Do NOT fall back to sum(op_results_full["latency_s"]): each op's latency_s
-            # is a SUM of per-record times, which ignores the ~20-way parallelism and overcounts
-            # wall-clock by roughly the parallelism factor (this is what made Q7 look like ~8179s vs
-            # PZ's ~300s). If the wall-clock time is somehow absent, record NaN rather than that
-            # misleading overcount.
+            # Wall-clock time; summing per-op latencies would overcount by the parallelism.
             total_latency = plan_dict.get("latency_s", float("nan"))
             total_cost = sum(r.get("cost_usd", 0) for r in op_results_full)
 
@@ -1594,9 +1394,8 @@ class RAPTOR:
         plan_results: "ResultsStore | None",
         ground_truth_mode: str,
     ) -> None:
-        """Append this run's entry to metrics/final_eval.json: the agent-search-level fields once,
-        then whatever full-dataset runs were performed nested under run1/run2/… (none when the
-        full-dataset evaluation was turned off)."""
+        """Append this run's entry to metrics/final_eval.json: search-level fields, then
+        full-dataset runs under run1, run2, ..."""
         metrics_path = self.results_prefix / "metrics" / "final_eval.json"
         metrics_path.parent.mkdir(parents=True, exist_ok=True)
         entry: dict = {}
@@ -1611,24 +1410,19 @@ class RAPTOR:
         plans_executed = len(_executed_rows) // self.n_executions
         unique_plans_executed = len(set(_executed_rows))
         metrics_key = run_key(query_id, runcount).removeprefix("Q")
-        # Agent-search-level fields once, then per-run full-dataset execution metrics nested under runK.
         entry[metrics_key] = {
             "query_id": str(query_id),
-            # Only benchmarks that actually have a scale-factor axis record one (SemBench does,
-            # CUAD does not) -- recording a placeholder would make it look like a real dimension.
+            # Only benchmarks with a scale-factor axis (SemBench) record one.
             **({"scale_factor": scale_factor} if scale_factor is not None else {}),
             "metric_type": metric_type,
             # What the search scored plans against; the full-dataset runs always use ground truth.
             "ground_truth_mode": ground_truth_mode,
             # Model settings and spend, grouped by the actor that spent it.
             **self._run_config(),
-            # Executing candidate plans on the subset: the work the search was measuring,
-            # rather than any one actor's LLM spend.
+            # Subset executions of candidate plans.
             "subset_execution_cost": round(self.execution_cost_usd, 6),
             "total_opt_cost": self._total_opt_cost(),
-            # Wall-clock seconds from the start of the search to the accepted final answer --
-            # every LLM step, subset execution and exploration check included.
-            # The full-dataset runs below are NOT in it; they happen after the plan is chosen.
+            # Search wall-clock time, excluding the full-dataset runs.
             "total_opt_latency": round(self.opt_latency, 4),
             **self._quality_judge_entry(),
             "plans_written": plans_written,
@@ -1637,9 +1431,7 @@ class RAPTOR:
             **runs,
         }
 
-        # Sort entries by increasing query_id, then by runcount. Keys are "{query_id}_{runcount}"
-        # (or just "{query_id}" when runcount is None → treated as runcount -1 so it sorts first);
-        # any non-numeric legacy keys sort last.
+        # Sort by query_id, then runcount (None first); non-numeric keys last.
         def _entry_sort_key(k: str) -> tuple[float, int]:
             qid_str, _, rc_str = k.partition("_")
             try:

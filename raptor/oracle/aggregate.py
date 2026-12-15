@@ -1,10 +1,4 @@
-"""Oracle ground truth for aggregate queries: a summary's insights and the records that support each.
-
-Per (query, subset): passes A and B each propose the query's N insights, citing records, over the
-whole subset; a merge call that does not see the records turns both lists into the final N; then one
-call per record decides which of those insights it supports. Pass B sends exactly pass A's prompt,
-so it reads the records from cache. Stored under `{oracle_dir}/aggregates/`.
-"""
+"""Oracle ground truth for aggregate queries."""
 from __future__ import annotations
 
 import json

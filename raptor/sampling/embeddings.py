@@ -1,16 +1,5 @@
-"""Row and query embeddings, and the cache that keeps them from being paid for twice.
-
-Row embeddings dominate the sampler's cost -- an existing on-disk record shows ~$30 for a
-single use case's rows -- so the cache is the load-bearing part of this module. It is keyed by
-(use case via `cache_dir`, embedding model via the filename, column set via a fingerprint) and
-shared across every query of that use case. It only ever grows: an id already embedded for a
-given column set is never embedded again, even by a different query.
-
-Column sets matter because a row's vector depends on which columns were concatenated to make
-it. The previous sampler keyed only on the model, so two queries whose CSVs had different
-columns silently shared one set of vectors. Fingerprinting the column list fixes that and lets
-the agent target a subset of columns without invalidating what is already cached.
-"""
+"""Row and query embeddings, cached by use case, model and column set so no row is embedded
+twice."""
 from __future__ import annotations
 
 import base64
@@ -52,12 +41,6 @@ class EmbedCost:
 
 
 class EmbeddingClient:
-    """One embedding call, over raw HTTP.
-
-    Not the OpenAI SDK's embeddings helper: it defaults to base64 encoding plus a post-parser
-    that hides provider errors behind a cryptic "No embedding data received". A direct call
-    with encoding_format="float" is broadly compatible and surfaces the real response body.
-    """
 
     def __init__(
         self,
@@ -128,13 +111,6 @@ class _Group:
 
 
 class EmbeddingCache:
-    """Loads, grows, and persists row embeddings.
-
-    On-disk layout:
-
-        {cache_dir}/{slug}_embeddings.npz    image_ids/image, ids__{fp}/vec__{fp}
-        {cache_dir}/{slug}_embed_costs.json  per-row cost/latency + the column-set registry
-    """
 
     def __init__(
         self,
@@ -164,9 +140,7 @@ class EmbeddingCache:
         self.query_cost = EmbedCost()
         self.n_reused = 0
         self.sunk_cost = 0.0
-        # Wall time the reused vectors took when they were first computed. The dollar analogue
-        # of this (`sunk_cost`) was already reported; without the seconds, a warm-cache run
-        # looks fast without any record of how much work it skipped.
+        # Time the reused vectors first took, so a warm-cache run records the work it skipped.
         self.sunk_latency = 0.0
         self.embed_wall = 0.0
         self._counted_reuse: set[tuple] = set()
@@ -223,15 +197,7 @@ class EmbeddingCache:
 
     # --------------------------------------------------------------- embedding
     def _count_reuse(self, key: tuple, sunk: Any, sunk_latency: Any = None) -> None:
-        """Count one vector this run got for free because an EARLIER run had already paid.
-
-        Two things are deliberately not counted. A vector embedded during this run and then
-        re-read by a later stratum is not reuse -- this run paid for it, and it is
-        already in `embedding_rows_usd`; counting it again as sunk would report the same
-        dollars twice. And the same id seen across several strata counts once, not once per
-        stratum. Both matter because `embedding_rows_usd_sunk` is the number used to argue the
-        sampler is cheap on a warm cache.
-        """
+        """Count a vector an earlier run paid for, once per id."""
         if key in self._embedded_this_run or key in self._counted_reuse:
             return
         self._counted_reuse.add(key)
@@ -247,16 +213,7 @@ class EmbeddingCache:
     def _embed_batch(
         self, embed: Any, items: Sequence[tuple[str, Any]]
     ) -> Iterable[tuple[str, tuple[np.ndarray, float, float]]]:
-        """Embed `items` (id, payload) concurrently, yielding results in the calling thread.
-
-        Only the network call is parallel. Every mutation of the cache happens in the consuming
-        loop, single-threaded, so no lock is needed and the accounting cannot lose an update.
-        Embedding is network-bound and the GIL is released for the duration of the request, so
-        threads -- not processes -- are what make this faster.
-
-        Completion order is not input order, which is fine: `matrix()` indexes by the caller's
-        id list and selection sorts by score, so nothing downstream depends on it.
-        """
+        """Embed `items` concurrently; the cache is updated only in the calling thread."""
         t0 = time.time()
         try:
             if self.max_workers <= 1 or len(items) <= 1:
@@ -268,9 +225,8 @@ class EmbeddingCache:
                 for future in as_completed(futures):
                     yield futures[future], future.result()
         finally:
-            # Wall clock, as distinct from the summed per-call service time in `row_cost`.
-            # With N workers the two diverge by roughly N, so a latency number is only
-            # interpretable next to the worker count that produced it.
+            # Wall clock, unlike the summed per-call time in `row_cost`; they differ by about the
+            # worker count.
             self.embed_wall += time.time() - t0
 
     def ensure_text(
@@ -397,8 +353,7 @@ class EmbeddingCache:
             return
         self.dir.mkdir(parents=True, exist_ok=True)
 
-        # A sibling query of the same use case may have written new vectors since we loaded.
-        # Re-read and keep whatever we do not have, so neither run's work is lost.
+        # Re-read and keep vectors a concurrent run of the same use case added.
         if self.emb_path.exists():
             try:
                 disk = np.load(self.emb_path, allow_pickle=True)
@@ -440,9 +395,7 @@ class EmbeddingCache:
         if not save_kwargs:
             return
 
-        # The temp name must itself end in .npz: np.savez appends that extension when the
-        # given path lacks it, which would leave os.replace pointing at a file that was never
-        # written.
+        # The temp name must end in .npz, or np.savez appends it and os.replace finds no file.
         tmp = self.emb_path.parent / f"{self.emb_path.stem}.tmp.{os.getpid()}.npz"
         np.savez(tmp, **save_kwargs)
         os.replace(tmp, self.emb_path)

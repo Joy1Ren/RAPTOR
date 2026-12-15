@@ -1,5 +1,4 @@
-"""Load a benchmark configuration and resolve its path templates, for the runner and the analysis
-scripts alike."""
+"""Load a benchmark.yaml and resolve its path templates."""
 
 from __future__ import annotations
 
@@ -60,11 +59,7 @@ def format_path(template: str, context: dict[str, Any]) -> Path:
 
 
 def load_query(config: dict[str, Any], context: dict[str, Any]) -> tuple[str, str, list[str]]:
-    """One query's (task prompt, evaluation metric, modalities) from a use case's config, shared
-    by the runner and the sampler CLI.
-
-    The prompt always comes from `task_prompts`; `query_source` only says where the modalities
-    are declared: a toml file's `metadata.modalities` (type "toml") or inline (type "text")."""
+    """A query's task prompt, metric and modalities from its use-case config."""
     import tomllib
 
     source = config["query_source"]
@@ -87,8 +82,7 @@ def load_query(config: dict[str, Any], context: dict[str, Any]) -> tuple[str, st
 
 
 
-# benchmark.yaml's optional oracle keys -> OracleLabel's arguments. oracle_ground_truth_path sits in
-# the use case, beside ground_truth_path; the other two at the top level.
+# benchmark.yaml's optional oracle keys -> OracleLabel's arguments.
 _ORACLE_KEYS = {
     "oracle_queries_path": "queries_path",
     "oracle_dir": "oracle_dir",
@@ -109,12 +103,8 @@ def oracle_paths(config: dict[str, Any], use_case: str, context: dict[str, Any])
 
 
 def expose_query_data(config: dict[str, Any], context: dict[str, Any]) -> None:
-    """Make a use case's dataset directory hold only what this query may see.
-
-    Applies to a dataset with a sibling `<directory>_shared` folder, which keeps every query's
-    CSV and the image folder. The dataset directory -- all the agent can see -- gets a copy of
-    this query's CSV, plus the images only if the query's modalities include "image".
-    """
+    """Copy only this query's CSV (and images, if it uses them) into the dataset directory the agent
+    sees."""
     dataset = config["dataset"]
     data_dir = format_path(dataset["directory"], context)
     shared_dir = data_dir.with_name(f"{data_dir.name}_shared")
@@ -139,11 +129,7 @@ def results_prefix(
     scale_factor: Any = "",
     query_id: Any = "",
 ) -> Path:
-    """Where one (benchmark, use case, scale factor, query, runner) writes everything it produces.
-
-    The benchmark decides which of use_case/scale_factor/query_id appear: SemBench keys on all
-    three, CUAD on query_id. The runner owns the layout below the returned prefix.
-    """
+    """Where one (benchmark, use case, scale factor, query, runner) writes its results."""
     config = load_benchmark(benchmark)
     context = build_context(config, runner=runner, use_case=use_case, scale_factor=scale_factor,
                             query_id=query_id)

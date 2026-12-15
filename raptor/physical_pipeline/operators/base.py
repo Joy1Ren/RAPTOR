@@ -1,5 +1,4 @@
-"""The `Operator` base class every physical-pipeline operator subclasses, and the helpers the
-operators share: operator ids and attributes, schemas, reasoning effort, and error capture."""
+"""The `Operator` base class and the helpers the physical-pipeline operators share."""
 from __future__ import annotations
 
 import hashlib
@@ -71,9 +70,8 @@ _current_op = threading.local()
 
 
 class _OpErrorLog(logging.Handler):
-    """Charge each error palimpzest only logs (a failed LLM call or unparseable answer, which fails
-    the filter or leaves fields None) to the operator that made the call. A filter's unparseable
-    answer is cut to what follows its last "ANSWER:", so repeats group into one count."""
+    """Charge each error palimpzest only logs to the operator that made the call; a filter answer is
+    cut after its last "ANSWER:" so repeats group."""
 
     def emit(self, record: logging.LogRecord) -> None:
         msg, sep, completion = record.getMessage().partition(" from completion text: ")
@@ -91,12 +89,7 @@ logging.getLogger("palimpzest").addHandler(_OpErrorLog(level=logging.ERROR))
 
 
 class Operator:
-    """Base class for PhysicalPipeline operators.
-
-    Each subclass sets class-level `stage_type` (execution dispatch key) and
-    `op_type` (human-readable name used in stats), and populates instance
-    attributes `attributes`, `op_id`, and `_pz_op` in its __init__.
-    """
+    """Base class for PhysicalPipeline operators."""
 
     stage_type: str
     op_type: str
@@ -106,8 +99,7 @@ class Operator:
     def __init__(self):
         self.skip_if = None
         self._skip_op = None
-        # Errors from the current execution, one entry per occurrence; the pipeline resets
-        # them before each run and reports them as the plan's `op_errors`.
+        # This execution's errors, reported as the plan's `op_errors`.
         self.errors: list[str] = []
 
     def __call__(self, *args, **kwargs):
@@ -124,9 +116,8 @@ class Operator:
             _current_op.op = None
 
     def _set_skip_if(self, skip_if) -> None:
-        """Send the records `skip_if` matches to a zero-cost pass-through instead of the LLM op:
-        a filter keeps them, a convert leaves its new columns None. Enters `attributes` (and so
-        `op_id`) only when set, so an operator without one keeps its id."""
+        """Send records `skip_if` matches to a zero-cost pass-through: a filter keeps them, a
+        convert leaves its new columns None. In `attributes` (and `op_id`) only when set."""
         if skip_if is None:
             return
         from collections import defaultdict

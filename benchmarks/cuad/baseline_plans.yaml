@@ -1,11 +1,4 @@
-# Hand-written baseline plans for CUAD: one reasonable, unoptimized plan per query, the
-# comparison point for what the optimizer finds. Run with benchmarks/run_baseline.py.
-#
-# Keyed by query id. Each value is plan code, executed in the same sandbox
-# WritePlanTool uses, plus `source_csv` -- the query's source file name as benchmark.yaml
-# resolves it, so one plan serves every scale factor. The last expression must be the
-# PhysicalPipeline.
-#
+# Hand-written baseline plans, one per query (benchmarks/run_baseline.py).
 # Every LLM operator uses gpt-6-luna.
 
 # extract: every one of the 41 categories, one column each

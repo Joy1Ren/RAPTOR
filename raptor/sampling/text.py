@@ -1,9 +1,4 @@
-"""Text materialization, normalization, and column bookkeeping.
-
-Pure functions over a DataFrame and its rows: no network, no LLM, no palimpzest. Everything
-here is shared by the BM25, keyphrase, and embedding paths so the three agree on exactly what
-"the text of a row over these columns" means.
-"""
+"""Row-text helpers shared by BM25, keyphrase and embedding scoring."""
 from __future__ import annotations
 
 import hashlib
@@ -26,11 +21,6 @@ __all__ = [
     "norm_id_series",
 ]
 
-# Duplicated from `physical_pipeline/operators/rag.py::_rag_bm25_tokenize` rather than
-# imported: that module does `from palimpzest.constants import Model` at module scope, and this
-# package must stay importable -- and its CLI and the analysis scripts runnable -- without
-# paying for a full palimpzest import. Keep the two byte-identical, so the sampler's BM25 ranks
-# rows the way a plan's BM25 retrieval does.
 _BM25_NON_ALNUM = re.compile(r"[^a-z0-9\s]")
 
 
@@ -43,22 +33,11 @@ _WORD_RE = re.compile(r"[a-z0-9]+")
 
 
 def normalize_phrase(text: str) -> str:
-    """Space-joined lowercase full-word tokens, punctuation stripped.
-
-    Normalizing a phrase and a row's text the same way turns a substring test into full-word
-    phrase matching: 'dressing' stays 'dressing' (so a 'dress' keyphrase does not match it),
-    and both 'crew-neck' and 'crew neck' become 'crew neck', so the phrase matches only where
-    the two words appear contiguously.
-    """
     return " ".join(_WORD_RE.findall(text.lower()))
 
 
 def row_text(row: pd.Series, cols: Sequence[str]) -> str:
-    """The row's text over `cols`, in column order, skipping missing cells.
-
-    Cells are skipped rather than stringified, so a NaN never contributes the literal token
-    'nan' to a BM25 document or an embedded string.
-    """
+    """A row's text over `cols`, skipping missing cells."""
     parts = []
     for col in cols:
         if col == IMAGE_FIELD or col not in row.index:
@@ -71,11 +50,7 @@ def row_text(row: pd.Series, cols: Sequence[str]) -> str:
 
 
 def row_keyphrase_text(row: pd.Series, cols: Sequence[str]) -> str:
-    """Normalized, space-padded token string of a row's text over `cols`.
-
-    The padding makes `f" {phrase} " in text` an exact full-word / phrase match at any
-    position, including the very start and end.
-    """
+    """Normalized, space-padded row text for full-word phrase matching."""
     return f" {normalize_phrase(row_text(row, cols))} "
 
 
@@ -98,16 +73,7 @@ def resolve_columns(
     has_images: bool = False,
     allow_empty: bool = False,
 ) -> tuple[list[str], list[str]]:
-    """Coerce and validate one scorer's column list. Returns (columns, warnings).
-
-    Repairs rather than rejects: a missing/null/"all" value falls back to `default`, a bare
-    string is wrapped, and unknown names are dropped.
-
-    With `allow_empty`, an explicitly empty list is honoured as "do not score this component"
-    rather than repaired into `default`. Omitting the field and passing `[]` are then different
-    requests: the first means "no preference", the second means "off". A list whose names were
-    all unknown still falls back to `default` -- that is a mistake to repair, not a choice.
-    """
+    """Validate one scorer's column list. With `allow_empty`, `[]` turns the scorer off."""
     warnings: list[str] = []
     if requested is None or (isinstance(requested, str) and requested.strip().lower() == "all"):
         return list(default), warnings
@@ -136,8 +102,7 @@ def resolve_columns(
             continue
         out.append(name)
 
-    # Preserve order but drop repeats, so a fingerprint is stable and a column is not embedded
-    # into the same document twice.
+    # Drop repeats (order kept), so fingerprints are stable.
     out = list(dict.fromkeys(out))
     if not out:
         warnings.append(f"{field}: no usable columns left; used all text columns")
@@ -146,11 +111,7 @@ def resolve_columns(
 
 
 def column_fingerprint(cols: Iterable[str]) -> str:
-    """Stable short hash of an ORDERED column list.
-
-    Order matters: the embedded text is a `" ".join` of the cells in this order, so two
-    different orders produce different vectors and must not share a cache group.
-    """
+    """Short hash of an ordered column list."""
     joined = "\x1f".join(str(c) for c in cols)
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:12]
 
@@ -159,12 +120,7 @@ _seen_float_id_warning = False
 
 
 def norm_id(value: Any) -> str:
-    """The single id-normalization choke point.
-
-    A float64 id column would otherwise stringify as '10110.0', which never matches the
-    int64-derived '10110' keys already written into the embedding cache. Integral floats lose
-    the trailing '.0'; everything else is passed through as-is.
-    """
+    """Normalize an id to a string ('10110.0' -> '10110')."""
     global _seen_float_id_warning
     if isinstance(value, float):
         if value.is_integer():

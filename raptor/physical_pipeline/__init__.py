@@ -1,8 +1,4 @@
-"""
-Semantic query plan construction with PZ physical operators.
-This module uses PZ's physical operators, replicates its execution engine,
-and exposes more operator parameters through its API.
-"""
+"""Query plans built from palimpzest's physical operators, with a copy of its execution engine."""
 from .execution import SubsetExecutionContext
 from .operators import (
     AddColSuffix,

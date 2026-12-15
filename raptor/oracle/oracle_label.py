@@ -1,12 +1,5 @@
-"""`OracleLabel`: synthetic ground truth for optimization subsets.
-
-Two independent passes of one model answer every condition, field and quote of every query in
-oracle_queries.yaml for each item (a record, or a pair of records for a join query). Each query is
-then checked on its own: agreed answers are kept, agreed quotes are trimmed by a call that does not
-see the input, and disagreements are resolved by a call that does. Items are stored under
-`{oracle_dir}/labels/`, so a later subset pays only for items not yet labeled. Aggregate queries
-(a summary's insights and their citations) are labeled per subset instead; see aggregate.py.
-"""
+"""`OracleLabel`: two independent passes label each item, and a third call resolves
+disagreements."""
 from __future__ import annotations
 
 import base64
@@ -375,8 +368,7 @@ class OracleLabel:
                     future.cancel()
                 raise
 
-        # Every stored call behind this run's files, so labels reused from the store still count what
-        # they cost; another query's checks on a shared item do not.
+        # Every stored call behind this run's files, so reused labels still count their cost.
         calls = [c for r in records.values() for c in r["calls"]
                  if c.get("query") is None or c["query"] in {str(q) for q in subsets}]
         ground_truth, per_query = {}, {}
@@ -397,9 +389,9 @@ class OracleLabel:
                 "n_missing_quote": sum(r["spans_missing"] for r in results),
             }
         results_path = self.oracle_dir / "oracle_results.json"
-        # Aggregate queries are labeled one by one, so each keeps its own entry and cost until it is
-        # labeled again. Record queries share passes and are reported only together, replaced by
-        # each run.
+        # Aggregate queries keep their own entry until relabeled; record queries share passes and
+        # are
+        # replaced together.
         previous = json.loads(results_path.read_text()) if results_path.exists() else {}
         for qid, entry in previous.get("queries", {}).items():
             q = self.spec.queries.get(qid)

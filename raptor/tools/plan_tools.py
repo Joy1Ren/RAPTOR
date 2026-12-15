@@ -28,9 +28,8 @@ def _cap(s: str, limit: int) -> str:
 
 
 def _record_fields(dr: Any, limit: int = SAMPLE_FIELD_CHARS) -> dict[str, str] | None:
-    """{field_name: value} for one DataRecord, each value stringified and capped at `limit` chars.
-
-    None (the record did not pass the operator) maps to None."""
+    """{field_name: value} for one DataRecord, values stringified and capped at `limit`; None if the
+    record did not pass."""
     if dr is None:
         return None
     try:
@@ -42,10 +41,8 @@ def _record_fields(dr: Any, limit: int = SAMPLE_FIELD_CHARS) -> dict[str, str] |
 
 
 def _retrieved_fields(dr: Any, contexts: dict | None) -> dict[str, list[str]] | None:
-    """{field_name: [chunk, ...]} for the fields a RAG operator chunked for this record.
-
-    None when no retrieval was recorded for it (e.g. skip_if bypassed the operator); {} when no
-    field was long enough to chunk, so the LLM got the input in full."""
+    """{field_name: [chunk, ...]} a RAG operator retrieved for this record; None if no retrieval was
+    recorded, {} if no field was chunked."""
     from raptor.physical_pipeline.operators.rag import retrieval_context_key
     key = retrieval_context_key(dr)
     view = (contexts or {}).get(key) if key is not None else None
@@ -57,11 +54,7 @@ def _retrieved_fields(dr: Any, contexts: dict | None) -> dict[str, list[str]] | 
 
 
 def _allocate(lengths: list[int], budget: int) -> list[int]:
-    """Max-min fair split of `budget` characters over values of the given lengths.
-
-    Every value that fits in its equal share (budget / #values) prints in full, and the share it
-    does not use is redistributed over the values that are still too long — repeatedly, shortest
-    first — so the budget is spent evenly without cutting short values needlessly."""
+    """Split a character budget fairly over values of these lengths."""
     alloc = [0] * len(lengths)
     remaining_budget, remaining_n = budget, len(lengths)
     for i in sorted(range(len(lengths)), key=lambda i: lengths[i]):
@@ -73,8 +66,8 @@ def _allocate(lengths: list[int], budget: int) -> list[int]:
 
 
 def _unpack_op_samples(entry: Any) -> tuple[str, list]:
-    """(op_type, pairs) from a stored op_samples entry. Accepts the current
-    {"op_type", "samples"} shape and the older bare list of {"input", "output"} strings."""
+    """(op_type, pairs) from a stored op_samples entry, in the current or the older bare-list
+    shape."""
     if isinstance(entry, dict):
         return str(entry.get("op_type") or ""), list(entry.get("samples") or [])
     return "", list(entry or [])
@@ -126,9 +119,7 @@ get_op_samples("p1", "p1_op2_sem_map", n={MAX_OP_SAMPLES})   # up to {MAX_OP_SAM
         shown = pairs[:n]
         is_rag = op_type in _RAG_OP_TYPES
         budget = RAG_DISPLAY_BUDGET if is_rag else DISPLAY_BUDGET
-        # Filters and joins do not rewrite fields: the sampled output IS the input record when
-        # the record passes, and None when it does not (see PhysicalPipeline._execute_core).
-        # Printing the verdict says everything repeating every field would.
+        # Filters and joins do not rewrite fields, so show only the verdict.
         gate = "filter" if op_type.endswith("filter") else "join condition" if op_type.endswith("join") else None
 
         # Pass 1: lay out every line. A cell's `parts` is its value, or a retrieved field's chunks.
@@ -547,26 +538,26 @@ execute_plan("p1")
         execution: int | None,
     ) -> dict:
         per_op_list, plan_context, plan_dict, _ = run
-        # Build op_samples for GetOpSamplesTool. Records are stored field by field (each value
-        # capped at SAMPLE_FIELD_CHARS) so the display can budget them; op_type rides along so
-        # the display knows e.g. that a filter's output is just a verdict. RAG operators also
-        # keep the chunks each record's LLM call received.
+        # Samples for GetOpSamplesTool, stored per field (capped at SAMPLE_FIELD_CHARS) with
+        # op_type;
+        # RAG operators also keep their retrieved chunks.
         op_samples: dict[str, dict] = {}
         for _stage_idx, info in plan_context.per_sem_op_info.items():
             op_type = info.get("op_type", "")
             samples = []
             for inp, out in info.get("samples", []):
                 if isinstance(inp, list):
-                    # Barrier op (groupby/sem_agg): the input is a whole group, shown as its
-                    # sem_agg group_by values and row count; the output is every record produced.
+                    # Barrier op (groupby/sem_agg): the input is a group (group_by values and row
+                    # count), the
+                    # output every record it produced.
                     attributes = info.get("attributes", {})
                     group_by = attributes.get("group_by") or []
                     group_input = {col: _cap(str(getattr(inp[0], col, None)), SAMPLE_FIELD_CHARS) for col in group_by}
                     outputs = [_record_fields(dr) for dr in out] if out else None
                     sample = {"input": {**group_input, "rows": str(len(inp))}, "output": outputs}
                     if outputs and attributes.get("keep_inputs"):
-                        # Each output is added to every input row: show each output once (the
-                        # first row of each cardinality index), its generated columns only.
+                        # Each output is added to every input row: show each output once, generated
+                        # columns only.
                         generated = [col["name"] for col in attributes.get("cols", [])]
                         first = {}
                         for dr, row in zip(out, outputs):
@@ -595,14 +586,14 @@ execute_plan("p1")
             "output_tokens": sum(e.get("output_tokens", 0) for e in per_op_list),
             "quality": quality_result.quality if quality_result is not None else float("nan"),
             "quality_counts": quality_result.quality_counts if quality_result is not None else None,
-            # The benchmark scorer's own LLM spend, does NOT count towards agent's cost
+            # The scorer's own LLM spend; not agent cost.
             "quality_judge_cost": (
                 quality_result.quality_judge_cost_usd if quality_result is not None else 0.0
             ),
             **({"op_samples": op_samples} if self._per_operator_info else {}),
             # Per-operator cost/tokens, for the exploration checker's plan blocks.
             **({"op_summary": per_op_list} if self._per_operator_info else {}),
-            # Shown whatever the agent's mode: errors explain a score, they are not extra info.
+            # Shown in every mode: errors explain a score.
             **({"op_errors": plan_dict["op_errors"]} if plan_dict.get("op_errors") else {}),
             **({"long_prompt_warnings": plan_dict["long_prompt_warnings"]}
                if plan_dict.get("long_prompt_warnings") else {}),
@@ -610,15 +601,13 @@ execute_plan("p1")
 
     @staticmethod
     def _plan_summary(plan_row: dict, quality_result: Any, repeated: bool) -> dict:
-        # A repeated execution's description and optimizations are the aggregate's; repeating
-        # them in every execution's summary would only lengthen the observation.
-        # long_prompt_warnings is shown once per execute_plan call, by __call__.
+        # Repeated executions show only the aggregate's description; long_prompt_warnings shows once
+        # per call.
         dropped = ("op_samples", "op_summary", "plan_str", "execution", "quality_judge_cost", "long_prompt_warnings") + (("description", "optimizations") if repeated else ())
         summary = {k: v for k, v in plan_row.items() if k not in dropped}
         if summary["quality_counts"] is None:
             del summary["quality_counts"]
-        # When quality is N/A because there is no ground truth, explain it in the observation so
-        # the agent doesn't read the bare NaN as a failed plan.
+        # Explain an N/A quality, so the agent does not read NaN as a failed plan.
         if quality_result is not None and getattr(quality_result, "quality_note", None):
             summary["quality_note"] = quality_result.quality_note
         return summary
@@ -643,8 +632,8 @@ execute_plan("p1")
 
 
 def _n_unstable_records(outputs: list["pd.DataFrame"], id_col: str) -> int | None:
-    """How many records' output differs between executions; a record that one execution did not
-    return counts as differing. None when the output carries no id column (e.g. an aggregate)."""
+    """How many records' output differs between executions (a missing record counts); None without
+    an id column."""
     if any(not df.empty and id_col not in df.columns for df in outputs):
         return None
 

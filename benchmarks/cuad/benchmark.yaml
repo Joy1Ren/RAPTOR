@@ -7,8 +7,6 @@ sampling_results_path: "{results_dir}/CUAD/_sampling/sampling_results.json"
 
 use_cases:
   cuad:
-    # CUAD has no per-query external query file (unlike SemBench's toml/text query_source) --
-    # the task prompt lives directly in task_prompts below, so "text" with no path is enough.
     query_source:
       type: text
       modalities: [text]

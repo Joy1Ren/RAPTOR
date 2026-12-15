@@ -1,10 +1,4 @@
-"""Wall-clock stamps and the per-run error log, shared by every agent in a run.
-
-The state lives at module level because the failure sites that most need logging
-(plan_tools, the exploration checker) hold no reference to the agent, and run_opt.py
-runs one query per process. `start_run` resets it; everything else is a no-op until
-then, so a sub-agent or a test used on its own still works.
-"""
+"""Wall-clock stamps and the per-run error log, shared by every agent in a run."""
 
 from __future__ import annotations
 
@@ -62,11 +56,7 @@ def log_error(
     exc: BaseException | None = None,
     step: int | str | None = None,
 ) -> None:
-    """Append one error block to the run's error log.
-
-    `content` is whatever caused it -- the code block, the unparseable reply, a plan name.
-    Written regardless of `verbose`: that flag gates the console, not this file.
-    """
+    """Append one error block to the run's error log, regardless of `verbose`."""
     if _path is None:
         return
     at = _step if step is None else step

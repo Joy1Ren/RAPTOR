@@ -1,8 +1,4 @@
-"""Parsing of one LLM reply into either a tool-call step or a final-answer step.
-
-Shared by `RAPTOR` and `ExplorationCheckerAgent` — both agents run the same
-"emit exactly one fenced ```python``` or ```json``` block per turn" protocol.
-"""
+"""Parse one LLM reply into a tool-call step or a final answer."""
 
 from __future__ import annotations
 

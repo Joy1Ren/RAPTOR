@@ -1,5 +1,4 @@
-"""SemBench file locations, under the checkout benchmark.yaml's ``external_repo`` declares. The
-runner reads its paths from benchmark.yaml instead."""
+"""SemBench file locations under its external checkout."""
 
 from __future__ import annotations
 
@@ -35,11 +34,6 @@ def sembench_files_dir() -> Path:
 
 
 def activate_sembench() -> Path:
-    """Put SemBench's src/ on sys.path so `scenario.*` / `evaluator` / `runner` import.
-
-    SemBench ships no packaging metadata and its modules import each other as top-level
-    packages rooted at src/, so this is required before loading any of its evaluators.
-    """
     config = _external_repo_config()
     return add_repo_to_syspath(sembench_root(), config.get("python_path", "src"))
 
@@ -51,9 +45,8 @@ GROUND_TRUTH_DIR = BENCHMARK_DIR / "ground_truth"
 
 
 def subset_ground_truth_path(subset_path: Path) -> Path | None:
-    """Where the ground truth regenerated over a datasubset_opt/ subset is written: the same
-    relative path under ground_truth/, as {subset stem}_gt.csv. None for a file outside
-    datasubset_opt/ (the full dataset), whose ground truth is SemBench's own."""
+    """Where ground truth regenerated over a datasubset_opt/ subset is written; None outside
+    datasubset_opt/."""
     try:
         relative = Path(subset_path).resolve().relative_to(DATASUBSET_DIR.resolve())
     except ValueError:

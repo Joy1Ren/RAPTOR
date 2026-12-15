@@ -1,13 +1,4 @@
-"""Compiling an LLM-written row predicate into a safe callable.
-
-A compile error is *returned* rather than swallowed, so it is logged and recorded with the
-round.
-
-Trust model: the expression comes from the LLM and is evaluated with empty `__builtins__`.
-That is the same seam the rest of the codebase already accepts -- `RAPTOR` executes
-LLM-written Python in `local_python_executor.LocalPythonExecutor` -- so this is not a new
-exposure, just a much narrower one (a single boolean expression over one row).
-"""
+"""Compile an LLM-written row predicate into a callable."""
 from __future__ import annotations
 
 from typing import Any, Callable
@@ -39,11 +30,6 @@ class CompiledFilter:
 
 
 def compile_filter(expr: Any) -> tuple[CompiledFilter | None, str | None]:
-    """Compile a filter expression. Returns (filter, error).
-
-    A null/blank expression is "no filter" -- (None, None), not an error. A malformed one is
-    (None, "<message>"), which the caller records.
-    """
     if expr is None:
         return None, None
     if not isinstance(expr, str):

@@ -29,13 +29,13 @@ from .base import Operator, _cols_attribute, _compute_op_id, _no_reasoning_promp
 # Embedding model rag_filter/rag_map retrieve chunks with, unless the plan names another.
 DEFAULT_RAG_EMBEDDING_MODEL = "google/gemini-embedding-2"
 
-# Placeholder for the `embedding_model: Model` PZ's RAG operators require. Never used:
-# compute_embedding is overridden to embed with each operator's own embedding_model.
+# Placeholder for the `embedding_model` PZ requires; never used (compute_embedding is overridden).
 _RAG_PLACEHOLDER_MODEL = Model.TEXT_EMBEDDING_3_SMALL
 
 
 def _rag_embed(model: str, text: str) -> tuple[list[float], GenerationStats]:
-    """Embed `text` at the /embeddings endpoint routing.py assigns `model`; return (vector, stats)."""
+    """Embed `text` at the /embeddings endpoint routing.py assigns `model`; return (vector,
+    stats)."""
     api_model, base_url, api_key = routing.endpoint(model)
     body = {
         "model": api_model,
@@ -118,9 +118,8 @@ def _eval_chunk_size_node(node: ast.AST, input_length: int) -> float:
 
 
 def _resolve_chunk_size(chunk_size: "int | str", input_length: int) -> int:
-    """Resolve a fixed int chunk_size (unchanged) or evaluate a string expression like
-    "max(10000, input_length / 5)" against this field's own text length. Only arithmetic
-    operators, max/min/abs/round, and the name 'input_length' are permitted."""
+    """An int chunk_size, or an expression of `input_length`, e.g. "max(10000, input_length /
+    5)"."""
     if isinstance(chunk_size, (int, float)):
         return int(chunk_size)
     node = ast.parse(chunk_size, mode="eval").body
@@ -159,12 +158,7 @@ def retrieval_context_key(record: DataRecord) -> str | None:
 
 
 def _record_retrieval_context(op: Any, candidate: DataRecord, input_view: dict[str, str]) -> None:
-    """Remember the post-retrieval input this op actually sent to the LLM, so get_op_samples can
-    show the agent the retrieved chunks next to each sample.
-
-    Written from pipeline worker threads, one distinct key per record, and read only after
-    execution finishes.
-    """
+    """Remember the retrieved input sent to the LLM, so get_op_samples can show it."""
     key = retrieval_context_key(candidate)
     if key is None or not input_view:
         return
@@ -434,8 +428,7 @@ class RAGConvert(_PZRAGConvert):
         return _rag_embed(self.embedding_model, text)
 
     def get_chunked_candidate(self, candidate: DataRecord, input_fields: list[str], output_fields: list[str]) -> tuple[DataRecord, GenerationStats]:
-        # output_fields is unused: PZ's RAGConvert derives the query from the output fields'
-        # descriptions, but we use the caller-supplied embedding_query instead.
+        # Unused: the retrieval query is the caller's embedding_query, not the output fields.
         return rag_get_chunked_candidate(self, candidate, input_fields)
 
 

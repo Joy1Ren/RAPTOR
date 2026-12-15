@@ -1,27 +1,6 @@
-"""Build the optimization subset for one query, without running the optimizer.
+"""Build the optimization subset for one query without running the optimizer.
 
-Two ways to say where things go:
-
-  --config (recommended) resolves every path from a benchmark.yaml exactly as
-  benchmarks/run_opt.py does -- same dataset, same subset_path, same embedding cache, same
-  task prompt. A later `run_opt.py` run **without** `--opt-subsample` then picks that subset up
-  as-is, so sampling and optimization can be paid for separately:
-
-      python -m raptor.sampling.cli \\
-        --config benchmarks/SemBench/benchmark.yaml \\
-        --use-case ecomm --scale-factor 500 --query-id 11 \\
-        --mode one-shot --embedding-model qwen/qwen3-embedding-8b
-
-      python -m benchmarks.run_opt \\
-        --config benchmarks/SemBench/benchmark.yaml \\
-        --use-case ecomm --scale-factor 500 --query-id 11        # reuses the subset above
-
-  Explicit paths (--csv/--subset-out/--results/--cache-dir) for a table that is not part of a
-  benchmark. Nothing downstream will find that subset on its own.
-
-Either way the run writes the subset CSV, the per-row scores CSV, the cost record in
-sampling_results.json, and (for one-shot) the prompt trace.
-"""
+Usage: python -m raptor.sampling.cli --config <benchmark.yaml> --use-case <name> --query-id <id> --mode one-shot"""
 from __future__ import annotations
 
 import argparse
@@ -72,8 +51,7 @@ def _from_benchmark(args, qid, parser) -> dict:
             "cache embeddings or record what was selected."
         )
 
-    # runner="" — sampling produces a shared input to every runner, not one runner's output,
-    # so it must not land under a runner-specific prefix.
+    # runner="": the subset is shared by every runner.
     context = build_context(
         benchmark, runner="", use_case=args.use_case, scale_factor=args.scale_factor,
         query_id=qid, repo_root=repo_root or "",
@@ -167,8 +145,7 @@ def main() -> None:
                 "results_path": args.results,
             }
 
-        # Label-suffixed here rather than in the resolution branches above, so the config path and
-        # the hand-passed --subset-out get the same treatment.
+        # Label-suffixed here, so the config path and --subset-out are treated alike.
         sampler.subset_path = mode_subset_path(resolved["subset_out_path"], sampler.subset_label)
         sampler.cache_dir = resolved["cache_dir"]
         sampler.results_path = resolved["results_path"]
@@ -186,14 +163,12 @@ def main() -> None:
 
         print(f"\nselected {len(result.sampled_ids)} rows ({result.stop_reason}): {result.sampled_ids}")
         for record in result.rounds:
-            # A plan with no strata is the agent declining to target anything, which is a real
-            # outcome rather than a missing spec -- print the decision instead of nothing.
+            # No strata: the agent declined to target anything; print that decision.
             if not record.strata:
                 print("  no scorer requested — sampled uniformly")
                 continue
             for i, st in enumerate(record.strata, 1):
-                # The recorded spec carries only the components that were actually scored -- an
-                # image-only query has no BM25 -- so print what is there rather than assuming.
+                # Print only the components that were scored (e.g. no BM25 for image-only queries).
                 spec = st.spec
                 cols = spec.get("cols", {})
                 head = f"  alpha={spec.get('alpha')}"

@@ -15,13 +15,7 @@ def _id_str(value) -> str:
 
 
 def normalize_eval_df(df: pd.DataFrame, use_case: str, query_id: int) -> pd.DataFrame:
-    """Normalize SemBench query outputs into its evaluator's expected shape.
-
-    Pair queries whose ground truth holds both orders of every pair (ecomm Q7, Q9) get the
-    reverse of each returned pair added, so the prompt need not spell out pair order. Self-pairs
-    are dropped where the ground truth has none (ecomm Q9); ecomm Q7's ground truth includes a,a,
-    which its prompt still asks for since it can't be derived from the output.
-    """
+    """Reshape SemBench outputs for its evaluator, adding reversed pairs for Q7/Q9."""
     if use_case != "ecomm":
         return df
     if query_id in (1, 13):

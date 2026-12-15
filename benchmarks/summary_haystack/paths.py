@@ -1,9 +1,3 @@
-"""Where the Summary of a Haystack (SummHay) benchmark reads from.
-
-One use case per haystack, one query per subtopic. The haystacks, prompts and scoring code are
-SummHay's own, read from the summary-of-a-haystack checkout beside this repository.
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -50,9 +44,8 @@ def subset_csv(use_case: str, query_id: int, subset: str) -> Path:
 
 
 def summhay_utils_eval():
-    """SummHay's utils_eval.py, loaded from the checkout. It is imported by file path rather than
-    by putting the checkout on sys.path, where its generic module names (utils_eval, utils_misc)
-    could shadow others."""
+    """SummHay's utils_eval.py, imported by file path so its generic module names cannot shadow
+    others."""
     spec = importlib.util.spec_from_file_location("summhay_utils_eval", SUMMHAY_REPO / "utils_eval.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

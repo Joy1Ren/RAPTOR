@@ -14,10 +14,9 @@ from .base import Operator, _cols_attribute, _compute_op_id, _no_reasoning_promp
 
 
 class _SemAggOp(SemanticAggregate):
-    """PZ SemanticAggregate that keeps every generated field, carries
-    the group's `group_by` values onto its output, and can return several records per group
-    (Cardinality.ONE_TO_MANY), splitting the call's stats evenly across them.
-    With keep_inputs, each output is instead written onto a copy of every input record."""
+    """PZ SemanticAggregate that keeps every generated field, carries the group's `group_by` values,
+    and can return several records per group; with keep_inputs, each output is written onto a
+    copy of every input record."""
 
     def __init__(self, group_by: list[str], cardinality: Cardinality, *args, keep_inputs: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
@@ -39,8 +38,9 @@ class _SemAggOp(SemanticAggregate):
         if any(field_answers.get(field) is None for field in fields):
             raise ValueError(f"Could not parse the aggregation answer for fields {list(fields)}")
 
-        # A list (or object, bool, number) for a str field, or a single value for a list field, would
-        # fail output_schema's validation and drop the group; pz_patches.py's coercion covers only ConvertOp.
+        # Coerce answers to the declared types, or validation drops the group (pz_patches covers
+        # only
+        # ConvertOp).
         for field, answers in field_answers.items():
             if fields.get(field) is not None:
                 field_answers[field] = [_coerce_answer(answer, fields[field].annotation) for answer in answers]
@@ -98,9 +98,8 @@ class _SemAggOp(SemanticAggregate):
 
 
 class SemAgg(Operator):
-    """LLM aggregation: one LLM call per group of records sharing the `group_by` values
-    (None = all records in one group), producing one record per group, or several with one_to_many.
-    keep_inputs: every input record of the group, with each output's columns added."""
+    """LLM aggregation: one call per group of `group_by` values (None = one group); one record per
+    group, several with one_to_many, or every input record with keep_inputs."""
     stage_type = "groupby"
     op_type = "sem_agg"
 

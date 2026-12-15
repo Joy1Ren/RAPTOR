@@ -1,19 +1,3 @@
-"""Sustainability adapter for plan-quality evaluation, laid out like CUAD's queries 2-8.
-
-One evaluator serves every question: the query id it is constructed with picks the question out of
-queries.py.
-
-Every query asks for the documents satisfying a condition, which a plan answers by dropping the
-rest, so it is scored by F1 over the set of documents that come back -- the same scorer, and the
-same quality_counts, as CUAD's identification queries. Where the query's ground-truth
-file has a spans column (queries 1-3), a returned document counts as found only if its reason
-passes quote_score (it matches a gold span closely, or contains one); one that fails is a miss,
-costing recall but not precision.
-
-Every score is over the documents the plan RAN on, so a document it dropped still counts; one the
-ground truth marks unusable for the query counts neither way. Each Q{id}_gt.csv has one row per
-document (idx, label, [spans,] unusable, note).
-"""
 from __future__ import annotations
 
 import json
@@ -29,9 +13,9 @@ from raptor.plan_quality_evaluator import PlanQualityEvaluator
 
 REASON_COL = "reason"
 SPANS_COL = "spans"
-# A quote passes if it sufficiently proves the fact: token Jaccard above QUOTE_THRESHOLD with a gold
-# span, or it contains (CONTAINED_SHARE of the words of) a gold span of at least MIN_GOLD_WORDS words
-# and is at most MAX_QUOTE_WORDS words long
+# A quote passes if its token Jaccard with a gold span exceeds QUOTE_THRESHOLD, or it is at most
+# MAX_QUOTE_WORDS words and contains CONTAINED_SHARE of a gold span of at least MIN_GOLD_WORDS
+# words.
 QUOTE_THRESHOLD = 0.5
 CONTAINED_SHARE = 0.9
 MIN_GOLD_WORDS = 5
@@ -77,8 +61,7 @@ def quote_score(gold_spans: list[str], quote: str) -> float:
 
 
 def _first_column(df: pd.DataFrame, preferred: str) -> str | None:
-    """`preferred` if the plan used that name, else its single other column -- a plan may name the
-    column something of its own, and with one reason column the mapping is clear."""
+    """`preferred` if the plan used that name, else its single other column."""
     if preferred in df.columns:
         return preferred
     candidates = [c for c in df.columns if c not in _INPUT_COLS]

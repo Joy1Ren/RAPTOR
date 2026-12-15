@@ -1,13 +1,6 @@
-"""Build oracle ground truth for optimization subsets ahead of a RAPTOR run.
+"""Build oracle ground truth for optimization subsets before a RAPTOR run.
 
-    python -m raptor.oracle.cli --config benchmarks/sustainability/benchmark.yaml \\
-        --use-case sustainability --subset-label one-shot-1 [--query-id 1 2 ...]
-
-Labels the union of the queries' subsets (Q{id}_subset_{label}.csv; every query in
-oracle_queries.yaml by default) and writes one ground-truth CSV per query. A later
-`benchmarks.run_opt --oracle-gt` run scores its search against that file. Aggregate queries'
-placeholders (e.g. [N_insights]) are filled by the benchmark's quality adapter, as in plan prompts.
-"""
+Usage: python -m raptor.oracle.cli --config <benchmark.yaml> --use-case <name> --subset-label one-shot-1"""
 from __future__ import annotations
 
 import argparse

@@ -1,23 +1,5 @@
-"""The exploration checker: a single-call LLM reviewer that judges whether the main
-`RAPTOR` has explored the optimization space far enough.
-
-The main agent self-reports, per plan, an `optimizations` record naming which optimizations
-that plan uses and how far each is pushed (see `WritePlanTool`). This reviewer reads those
-records next to the plans' MEASURED cost/quality/latency and answers one question: is the search
-done, and if not, what one or two plans should the agent try next?
-
-The reviewer IS shown the space that exists -- the operator brief (operators, their knobs, and notes
-on how some of them behave) and the model catalog the main agent already has in its own briefing.
-It is shown no catalog of OPTIMIZATIONS (no "try truncation", no "try reordering"): those it must
-still infer from what the agent reported, so its verdict is not an echo of a lever list. The
-distinction matters, and the failure mode it fixes is real: a reviewer that knows only what the
-agent reported cannot tell an untried model family from a nonexistent one, so it re-suggests the
-axis already in play (observed on CUAD Q1 run 2, where the agent sampled only the 4o family and the
-reviewer kept proposing moves within it) and it cannot see a knob that every plan pinned to the same
-value. Since the main agent already holds both catalogs, showing them here adds no information to
-the system -- it only stops the reviewer from being the one actor that cannot distinguish "untried"
-from "impossible".
-"""
+"""A one-call LLM reviewer that decides whether the agent has explored enough and, if not, what to
+try next. It sees the operator brief and model catalog."""
 
 from __future__ import annotations
 
@@ -41,24 +23,14 @@ from raptor.step_parsing import _first_block_only, _parse_step
 
 @dataclass
 class ExplorationCheck:
-    """One verdict. `suggestion` is natural language for the main agent to act on;
-    it is meaningful only when `underexplored` is True."""
+    """One verdict; `suggestion` is meaningful only when `underexplored` is True."""
 
     underexplored: bool
     suggestion: str = ""
 
 
 class ExplorationCheckerAgent:
-    """A one-call reviewer of how well the optimization space has been explored.
-
-    STATELESS across calls: every invocation builds a fresh message list from the current
-    snapshot of executed plans, and the checker keeps no memory of its own prior suggestions.
-    A suggestion the main agent acted on stops being suggested on its own, because the plan
-    that acted on it shows up as executed in the next snapshot.
-
-    Only EXECUTED plans are shown. A plan that was written but never run has not explored
-    anything — including it would let the agent claim coverage it never measured.
-    """
+    """Stateless one-call reviewer; sees only executed plans."""
 
     _COST_BUDGET = textwrap.dedent("""\
 
@@ -260,12 +232,9 @@ class ExplorationCheckerAgent:
         self.eval_metric = eval_metric
         self.verbose = verbose
         self.context_budget_chars = context_budget_chars
-        # Formatted per instance, in ONE pass, because the cost-budget section is per-run while
-        # the two catalogs are not. A second .format() pass would eat the `{{...}}` escapes that
-        # hold the JSON output contract.
+        # Formatted once per instance: a second .format() pass would eat the `{{...}}` escapes.
         self.cost_aware = cost_aware
-        # Lower-variance run: each plan was executed `n_executions` times, and the reviewer
-        # reads one aggregate row per plan alongside that plan's individual executions.
+        # Lower-variance run: one aggregate row per plan, plus its individual executions.
         self.lower_variance = lower_variance
         self.n_executions = n_executions
         self.plan_results_agg = plan_results_agg
@@ -276,11 +245,9 @@ class ExplorationCheckerAgent:
         ), lower_variance, n_executions)
 
         self.cost_usd: float = 0.0
-        # Every verdict this run produced — saved to exploration_check/Q{id}_{rc}.json so a run
-        # can be read back as "what did the checker see, and what did the agent do next".
+        # Every verdict this run produced, saved to exploration_check/.
         self.checks: list[dict] = []
-        # Printed for easy following and interleaved into the MAIN trajectory CSV, but NEVER
-        # added to the main agent's LLM context (only the suggestion text reaches it).
+        # Printed and merged into the trajectory CSV, but never added to the main agent's context.
         self.trajectory_steps: list[dict] = []
 
     def _log(self, msg: str) -> None:
@@ -290,12 +257,7 @@ class ExplorationCheckerAgent:
     # -- public entry point ------------------------------------------------
     def check(self, *, reason: str, budget: dict | None = None,
               final_plan: str | None = None) -> ExplorationCheck:
-        """Ask the reviewer for one verdict. Never raises: any transport, parse, or shape
-        problem is logged and returns "not underexplored", so a checker failure can never
-        break the plan search that depends on it.
-
-        `budget` is the caller's spend snapshot as of the step that triggered this check
-        (see `_budget_section`); passed only in cost-aware runs."""
+        """Ask for one verdict. Never raises: a failure returns 'not underexplored'."""
         n_executed = len(self._executed_rows())
         try:
             result = self._check(reason=reason, budget=budget, final_plan=final_plan)
@@ -325,8 +287,7 @@ class ExplorationCheckerAgent:
             return ExplorationCheck(False, "")
 
         msgs: list[dict] = [{"role": "user", "content": self._build_context(reason, budget, final_plan)}]
-        # One reprompt: the contract is a single json block, and a model that missed it once
-        # usually gets it on being told. Beyond that, treat the check as inconclusive.
+        # One reprompt for a missing json block; beyond that, the check is inconclusive.
         for attempt in (1, 2):
             raw, reasoning = self._llm_step(msgs)
             raw, n_cut = _first_block_only(raw)
@@ -353,8 +314,7 @@ class ExplorationCheckerAgent:
                         underexplored=bool(parsed.result.get("underexplored")),
                         suggestion=str(parsed.result.get("suggestion") or "").strip(),
                     )
-                    # A True verdict with nothing to act on is unusable — treat it as "done"
-                    # rather than sending the main agent back with no instruction.
+                    # A True verdict with no suggestion is treated as done.
                     if result.underexplored and not result.suggestion:
                         result = ExplorationCheck(False, "")
                     self._emit(reason, attempt, raw, reasoning, result)
@@ -385,9 +345,8 @@ class ExplorationCheckerAgent:
 
     # -- context -----------------------------------------------------------
     def _executed_rows(self) -> list[dict]:
-        """One row per executed plan, most recent execution of a name winning -- in a
-        lower-variance run, the plan's aggregate row. Written-but-never-executed plans are
-        deliberately absent: they measured nothing."""
+        """One row per executed plan (its latest execution, or its aggregate in a lower-variance
+        run); unexecuted plans are left out."""
         by_name: dict[str, dict] = {}
         rows = self.plan_results_agg.rows if self.lower_variance else self.plan_results.rows
         for row in rows:
@@ -406,9 +365,8 @@ class ExplorationCheckerAgent:
             return "(unavailable)"
 
     def _op_lines(self, plan_name: str, executions: list[dict]) -> list[str]:
-        """One line per operator: its name/type and, for an LLM operator, its model, the columns
-        it reads, and (when per-operator stats were recorded) its cost and tokens averaged over
-        `executions`."""
+        """One line per operator: name, type and, for LLM operators, model, input columns and mean
+        cost and tokens."""
         entry = self.plans.get(plan_name)
         try:
             flat = entry["plan"]._flat_ops()
@@ -485,8 +443,7 @@ class ExplorationCheckerAgent:
     def _plan_block(self, row: dict, search_cost: float | None = None) -> str:
         name = row.get("plan_name", "?")
         if self.lower_variance:
-            # `row` is the plan's aggregate; its executions are the last n_executions rows
-            # recorded under its name (execute_plan appends them together).
+            # The plan's executions are the last n_executions rows under its name.
             executions = [
                 r for r in self.plan_results.rows if r.get("plan_name") == name
             ][-self.n_executions:]
@@ -519,12 +476,7 @@ class ExplorationCheckerAgent:
 
     @staticmethod
     def _budget_section(budget: dict | None, plan_costs: list[float]) -> str:
-        """What the search has spent as of the step that triggered this check.
-
-        `plan_costs` are the search costs of the executed plans shown below; their average is the
-        price of one more plan. The two sizes are given without their ratio on purpose: the subset
-        is relevance-sampled, so that ratio is an upper bound on the real scale factor rather than
-        the scale factor, and the system prompt says so."""
+        """Spend so far and the average cost of one more plan, for cost-aware runs."""
         if not budget:
             return ""
         return "\n".join([
@@ -561,8 +513,7 @@ class ExplorationCheckerAgent:
         ]
         context = "\n\n".join(parts)
         if len(context) > self.context_budget_chars:
-            # Keep the head (task + metric) and drop the OLDEST plan blocks: the recent plans
-            # carry the gradient the reviewer is being asked to read.
+            # Drop the oldest plan blocks first; the recent ones matter most.
             keep = self.context_budget_chars - len(parts[0]) - len(parts[1]) - len(parts[2]) - 500
             blocks = [block(r) for r in rows]
             kept: list[str] = []

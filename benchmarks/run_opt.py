@@ -1,15 +1,4 @@
-"""Run the optimizer agent from a benchmark configuration file.
-
-Benchmark YAML owns query/data/evaluation details and, via `results_prefix`, the segments
-of the results path that are benchmark-specific (SemBench keys on use case and scale factor;
-CUAD on neither). The constants below own the optimization policy, so the same runner can be
-reused for another benchmark by pointing --config elsewhere.
-
-The runner name (--agent_type) is the axis you compare across: it names one optimizer/variant
--- `execute_optimizer_one-shot-1`, `execute_optimizer_random-1`, ... -- and occupies the last segment
-of `results_prefix`. Everything below that is this
-runner's own layout (trajectory/, metrics/, final_answer/, ...).
-"""
+"""Run RAPTOR on one benchmark query, configured by its benchmark.yaml."""
 from __future__ import annotations
 
 import argparse
@@ -43,11 +32,10 @@ from raptor.sampling.constants import (
     DEFAULT_SAMPLER_MODEL,
 )
 
-# Optimization policy: intentionally kept in code rather than benchmark YAML.
+# Optimization policy, kept in code rather than in benchmark YAML.
 # MODEL = 'openai/gpt-5.6-terra'
 MAX_STEPS = 40
-# How many times the chosen plan is executed on the FULL dataset once the search ends.
-# Whether that happens at all is per-invocation: --final-eval/--no-final-eval.
+# Full-dataset executions of the chosen plan; --final-eval/--no-final-eval turns them on or off.
 NUM_FINAL_EVAL_RUNS = 5
 # How many times each plan is executed during the search when --lower-variance is on.
 EXECUTIONS_PER_PLAN = 3
@@ -59,8 +47,7 @@ def _report_reused_subset(
     benchmark: dict[str, Any], context: dict[str, Any], subset_path: Path, query_id: int,
     label: str,
 ) -> None:
-    """Say where the pre-existing subset came from, when this run did not build one, so an
-    accidental reuse is visible."""
+    """Report where a reused subset came from, so an accidental reuse is visible."""
     template = benchmark.get("sampling_results_path")
     if not template:
         print(f"Reusing existing subset: {subset_path}")
@@ -87,11 +74,7 @@ def _report_reused_subset(
 
 
 def _load_adapter(module_name: str):
-    """The benchmark's QualityEvaluator subclass.
-
-    Everything else the engine needs from an adapter -- reshaping a plan's output
-    (`evaluator.normalize`), deciding whether a ground truth exists, and scoring -- is reached
-    through the evaluator, which is the object that knows its own benchmark."""
+    """The benchmark's QualityEvaluator subclass."""
     module = importlib.import_module(module_name)
     return module.QualityEvaluator
 
@@ -109,8 +92,7 @@ def main() -> None:
             "(e.g. execute_optimizer_one-shot-1, execute_optimizer_random-1)"
         ),
     )
-    # Only benchmarks with a scale-factor axis need this: SemBench keys its dataset, subset,
-    # ground-truth, and results paths on it, while CUAD's benchmark.yaml references it nowhere.
+    # Only benchmarks with a scale-factor axis (SemBench) need this.
     parser.add_argument("--scale-factor", type=int, default=None)
     parser.add_argument("--runcount", type=int, default=1)
     parser.add_argument(
@@ -149,8 +131,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--sample-method",
-        # Every mode, random included, goes through DataSampler -- there is no bypass, so every
-        # subset on disk was actually built by a sampler and has a sampling_results.json record.
+        # Every mode, random included, goes through DataSampler, so every subset has a record.
         choices=list(SAMPLER_MODES),
         required=True,
         help=(
@@ -249,12 +230,9 @@ def main() -> None:
     config_path = args.config.resolve()
     benchmark = load_benchmark(config_path)
     use_case_config = benchmark["use_cases"][args.use_case]
-    # Resolve the benchmark's external checkout and make its own modules importable. Read-only:
-    # nothing this run produces is written there.
+    # Make the benchmark's external checkout importable (read-only).
     repo_root = activate(benchmark.get("external_repo"))
-    # --scale-factor is optional because only some benchmarks have that axis. A benchmark whose
-    # path templates DO reference it still needs one -- without this its paths would silently
-    # resolve to a literal "sf_None" directory instead of failing here.
+    # Required when the benchmark's paths use it, or they would resolve to "sf_None".
     if args.scale_factor is None and "{scale_factor}" in json.dumps(benchmark):
         parser.error(f"{config_path.name} keys its paths on a scale factor — pass --scale-factor.")
     context = build_context(
@@ -265,18 +243,15 @@ def main() -> None:
     task, eval_metric, modalities = load_query(use_case_config, context)
     dataset_dir = format_path(use_case_config["dataset"]["directory"], context)
     source_csv = dataset_dir / use_case_config["dataset"]["source_csv"].format(**context)
-    # One subset file per sampling method and subset id, so neither comparing methods nor
-    # rebuilding a method's subset overwrites the subset an earlier run was scored on.
-    # `--sample-method` and `--subset-id` therefore also pick WHICH subset a reusing run
-    # (no --opt-subsample) optimizes against.
+    # One subset file per method and subset id, so rebuilding never overwrites a subset a run used.
+    # These flags also pick which subset a reusing run optimizes against.
     label = subset_label(args.sample_method, args.subset_id)
     subset_path = mode_subset_path(format_path(use_case_config["subset_path"], context), label)
     ground_truth_path = format_path(use_case_config["ground_truth_path"], context)
     results_prefix = format_path(benchmark["results_prefix"], context)
     final_answer_path = results_prefix / "final_answer" / f"Q{args.query_id}.json"
     if args.opt_subsample:
-        # Every mode, random included, runs through DataSampler, which needs an embedding cache
-        # and a record of what it selected.
+        # DataSampler needs an embedding cache and a selection record in every mode.
         missing = [k for k in ("sampling_dir", "sampling_results_path") if not benchmark.get(k)]
         if missing:
             parser.error(
@@ -296,8 +271,7 @@ def main() -> None:
     id_col = dataset_config.get("id_col", "idx")
     quality_evaluator_cls = _load_adapter(benchmark["quality_adapter"])
     llm = RoutedClient(args.core_model, reasoning_effort="medium", reasoning_summary=True)
-    # RAPTOR builds the subset itself from a sampler; without --opt-subsample it is handed the
-    # existing one instead.
+    # Without --opt-subsample, RAPTOR is handed the existing subset.
     sampler = None
     if args.opt_subsample:
         sampler = DataSampler(

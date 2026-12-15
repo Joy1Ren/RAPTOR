@@ -1,18 +1,3 @@
-"""Write the Summary of a Haystack dataset and ground truth from the SummHay checkout.
-
-For each use case in paths.TOPICS (one haystack each):
-  dataset/{use_case}/haystack.csv           idx, document -- one row per haystack document
-  ground_truth/{use_case}/Q{k}_gt.csv       one row per insight of subtopic k
-
-Nothing is random: documents and subtopics keep the haystack file's order, so re-running
-reproduces every file byte for byte.
-
-idx is SummHay's own citation number: populate_summaries.py labels the i-th document "Article
-{i+1}", and utils_eval.build_ref_insight2docids keys documents by i + 1. A summary's [n] therefore
-means the same document here as in SummHay, and an optimization subset's rows keep their idx.
-
-Usage: python -m benchmarks.summary_haystack.prepare_summary_haystack_data
-"""
 from __future__ import annotations
 
 import json

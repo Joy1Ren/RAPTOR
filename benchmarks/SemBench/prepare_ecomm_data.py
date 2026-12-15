@@ -24,8 +24,7 @@ def _query_subset(df: pd.DataFrame, query_id: int) -> pd.DataFrame:
         excluded = df["subCategory"].map(_type_name).isin(["Saree", "Apparel Set", "Loungewear and Nightwear"])
         return df[apparel & ~excluded]
     if query_id == 8:
-        # A product can carry productDescriptors with a null "description" entry, so the inner
-        # get needs a fallback of its own, not just a default on the outer one.
+        # productDescriptors can hold a null "description", so the inner get needs its own fallback.
         description = df["productDescriptors"].map(
             lambda value: (value.get("description") or {}).get("value", "") if isinstance(value, dict) else ""
         )
@@ -40,20 +39,18 @@ def _query_subset(df: pd.DataFrame, query_id: int) -> pd.DataFrame:
     return df
 
 
-# The columns a plan may read: `idx` (the source `id`) plus the product text and price. The other
-# styles_details columns (baseColour, masterCategory, ...) answer what the semantic operators must
-# derive, so they are dropped once _query_subset has used them.
+# Plan-readable columns: `idx`, product text and price; columns that give away semantic answers
+# are dropped.
 TEXT_COLUMNS = ["idx", "price", "productDisplayName", "productDescriptors"]
 # An image-only query gets the id alone, so its answer must come from the pixels.
 IMAGE_ONLY_COLUMNS = ["idx"]
-# ...except q9, whose query caps the price: it gets `price` and no price predicate in
-# _query_subset, so where the cheap price filter goes stays the optimizer's choice.
+# ...except q9, which caps the price: it keeps `price`, so the optimizer places the price filter.
 PRICE_PREDICATE_QUERIES = {9}
 
 
 def _output_columns(query_id: int) -> list[str]:
-    """Text queries get the product text; image-only queries get the id (plus price if the
-    query caps it). Read from q{id}.toml's modalities, as run_opt.py does for the sampler."""
+    """Text queries get the product text; image-only queries get the id (plus price if the query
+    caps it)."""
     path = sembench_files_dir() / "ecomm" / "queries" / f"q{query_id}.toml"
     with path.open("rb") as handle:
         modalities = tomllib.load(handle)["metadata"].get("modalities", [])
@@ -82,8 +79,7 @@ def main() -> None:
         raise FileNotFoundError(f"SemBench source data not found: {source_path}")
     destination_dir = DATASET_DIR / "ecomm" / f"sf_{args.scale_factor}"
     destination_dir.mkdir(parents=True, exist_ok=True)
-    # Everything goes to the shared folder; config.expose_query_data copies what a run's query
-    # may see into destination_dir.
+    # Everything goes to the shared folder; config.expose_query_data copies what each run may see.
     shared_dir = destination_dir.with_name(f"{destination_dir.name}_shared")
     shared_dir.mkdir(exist_ok=True)
 

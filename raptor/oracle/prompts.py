@@ -1,9 +1,4 @@
-"""Prompt templates for the oracle. The benchmark-specific text (conditions, fields, quote
-instructions, aggregate queries and insight guidelines) comes from oracle_queries.yaml.
-
-Every call that carries the input sends ORACLE_SYSTEM, then the input, then its task, so passes and
-resolves share a cached prefix.
-"""
+"""Prompt templates for the oracle; the benchmark-specific text comes from oracle_queries.yaml."""
 from __future__ import annotations
 
 ORACLE_SYSTEM = """\

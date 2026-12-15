@@ -1,7 +1,4 @@
-"""Word-set overlap between a plan's quoted text and the ground truth's.
-
-Token-set Jaccard: lowercase, punctuation to spaces, and compare the sets of words.
-"""
+"""Token-set Jaccard between a plan's quote and the ground truth's."""
 from __future__ import annotations
 
 import re

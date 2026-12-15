@@ -1,27 +1,7 @@
-"""One-shot agent baseline: one LLM call (RAPTOR's core model) writes one plan per query from the
-task prompt and a description of the source CSV (schema, a few sample rows, row count), with no
-search. The plan is then run on the full dataset and scored exactly as run_baseline does it.
+"""One-shot agent baseline: one LLM call writes each query's plan, which is run on the full dataset
+and scored like run_baseline.
 
-The prompt reuses RAPTOR's wording for the context, the operators, the models and the general
-cost/quality guidance, without anything about searching. Each generation g is an independent call;
-its plan is executed --runs times. A plan that fails to build is recorded with its error and not
-retried. Results land under the benchmark's results_prefix with runner "agent_baseline":
-
-    metrics.json                  {"{query_id}_{g}": {plan_code, generation_cost, ..., run1: {...}, ...}}
-    generation/Q{id}_{g}.json     the call's prompts, response and usage
-    raw_results/Q{id}_{g}_{k}.csv the plan's raw output, run k
-
-Usage:
-    python -m benchmarks.agent_baseline_runner --benchmark cuad --query-ids 2 3
-    python -m benchmarks.agent_baseline_runner \\
-        --benchmark SemBench --use-case ecomm --scale-factors 2000 --query-ids 1 4 --workers 5
-    # print the prompts of one query, without calling the model
-    python -m benchmarks.agent_baseline_runner --benchmark cuad --query-ids 2 --show-prompt
-    # 2 more runs of the saved plans, as runs 6-7
-    python -m benchmarks.agent_baseline_runner --benchmark cuad --runs 2 --first-run 6
-    # redo the saved plans' failed or missing runs among runs 1-5, without new generations
-    python -m benchmarks.agent_baseline_runner --benchmark cuad --query-ids 1 --rerun-failed
-"""
+Usage: python -m benchmarks.agent_baseline_runner --benchmark cuad --query-ids 2 3"""
 from __future__ import annotations
 
 import argparse
@@ -182,7 +162,7 @@ Reply with exactly two fenced blocks, in this order:
   far it is pushed (e.g. {"reduce cost": {"input length": "BM25 top-3 x 2,000-char chunks"}}).
 """
 
-# RAPTOR's `limit` entry describes the search subset; the one-shot plan only ever runs on the full data.
+# RAPTOR's `limit` entry is about the search subset; the one-shot plan runs on the full data.
 _LIMIT_DOC = ("pipeline.limit(n: int) — Keep at most n rows. Use it ONLY when the query asks for a "
               "fixed number of results.")
 

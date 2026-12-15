@@ -1,14 +1,4 @@
-"""The scoring spec: what to search for, over which columns, and how to weight it.
-
-`SamplingSpec` is the only thing that differs between the two scored modes -- `baseline` builds
-it from the raw query text, `one-shot` gets it from one LLM call. Everything downstream consumes
-a validated spec and cannot tell which mode produced it.
-
-`validate_spec` repairs rather than rejects. A spec that names a column that does not exist, or
-carries an uncompilable filter, still yields a usable spec plus a list of warnings, recorded in
-the results. Sampling failure must never take down
-the plan search that depends on it.
-"""
+"""The scoring spec (queries, keyphrases, filter, columns) and its validation."""
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -51,15 +41,7 @@ class SamplingSpec:
         has_images: bool = False,
         text_columns: Sequence[str] | None = None,
     ) -> "SamplingSpec":
-        """The baseline-mode spec: the raw query against everything, no filter, no keyphrases.
-
-        This is baseline 1 in full -- there is no separate implementation of it, just this spec
-        run through the same scoring core the other two modes use.
-
-        `text_columns` is the caller's idea of what counts as scorable text, which is not always
-        every non-numeric column: an image-only query passes `[]` so that no text is scored at
-        all. Falls back to the frame's own text columns when not given.
-        """
+        """The baseline spec: the raw query over all text columns."""
         text_cols = tuple(
             all_text_columns(df, id_col) if text_columns is None else text_columns
         )
@@ -76,13 +58,7 @@ class SamplingSpec:
         )
 
     def scored_components(self) -> list[str]:
-        """Which scorers this spec actually turns on.
-
-        A component needs both a query and columns to target; either one empty means the agent
-        asked for it not to be scored, and it contributes nothing rather than contributing
-        zeros. This is spec-level only -- `_score` decides again against the real frame, where
-        a column set can still turn out to hold no usable text.
-        """
+        """The scorers this spec turns on (each needs a query and columns)."""
         out = []
         if self.bm25_query and self.cols.bm25:
             out.append("bm25")
@@ -93,13 +69,6 @@ class SamplingSpec:
         return out
 
     def to_json(self, configured: Sequence[str] | None = None) -> dict:
-        """Serialize for the results record.
-
-        `configured` is the set of components that were actually scored. A query string for a
-        component that never ran -- baseline sets `bm25_query` even on an image-only table --
-        reads as though it influenced the ranking, so it is left out. Passing None keeps
-        everything.
-        """
         out = asdict(self)
         out["keyphrases"] = list(self.keyphrases)
         cols = {
@@ -127,13 +96,7 @@ class SamplingSpec:
 
 @dataclass
 class Stratum:
-    """One spec plus how many of the subset's k rows it is responsible for.
-
-    A plan is a list of these. One stratum is the ordinary case -- retrieve the k rows most
-    relevant to a single idea. Several let the agent cover distinct ideas a query needs
-    represented, in stated proportions, instead of collapsing them into one ranking where the
-    strongest idea crowds the others out.
-    """
+    """One spec plus how many of the subset's rows it supplies."""
 
     spec: SamplingSpec
     m: int
@@ -150,12 +113,7 @@ class Stratum:
 def _repair_allocations(
     wanted: list[int], k: int, warnings: list[str]
 ) -> list[int]:
-    """Force per-stratum allocations to sum to exactly k, preserving their proportions.
-
-    The agent is told the m values must sum to k, but a spec that misses that constraint is
-    still a usable plan -- the intent (these ideas, in roughly this ratio) survives rescaling.
-    Rejecting it would throw away a good plan over arithmetic.
-    """
+    """Rescale stratum allocations to sum to k."""
     if not wanted:
         return []
     total = sum(wanted)
@@ -169,8 +127,7 @@ def _repair_allocations(
         base, extra = divmod(k, len(wanted))
         return [base + (1 if i < extra else 0) for i in range(len(wanted))]
     scaled = [max(1, round(w * k / total)) for w in wanted]
-    # Rounding and the floor of 1 can overshoot or undershoot; settle the difference against
-    # the largest strata so the smallest requested ideas keep at least one row.
+    # Settle rounding against the largest strata, so the smallest keep at least one row.
     while sum(scaled) > k:
         i = max(range(len(scaled)), key=lambda j: scaled[j])
         if scaled[i] == 1:
@@ -200,8 +157,7 @@ def _coerce_keyphrases(value: Any, warnings: list[str]) -> tuple[str, ...]:
         if not isinstance(raw, str):
             warnings.append(f"keyphrases: dropped non-string entry {raw!r}")
             continue
-        # Normalizing here means the recorded spec shows exactly what will be matched, rather
-        # than the raw phrasing that only looks like it will match.
+        # Normalized here, so the recorded spec shows exactly what is matched.
         if not normalize_phrase(raw):
             continue
         out.append(raw.strip())
@@ -242,8 +198,7 @@ def validate_spec(
 ) -> tuple[SamplingSpec, list[str]]:
     """Turn one raw LLM payload into a usable spec. Never raises."""
     warnings: list[str] = []
-    # One definition of "all text columns" for every default below, so a column set the caller
-    # excluded cannot reappear through a field the model happened to omit.
+    # One definition of "all text columns", so excluded columns cannot come back through a default.
     text_cols = list(all_text_columns(df, id_col) if text_columns is None else text_columns)
     if not isinstance(raw, dict):
         warnings.append(f"expected a JSON object, got {type(raw).__name__}; used the default spec")
@@ -252,9 +207,7 @@ def validate_spec(
             has_images=has_images, text_columns=text_cols,
         ), warnings
 
-    # An empty query means "do not score this component" and is honoured as written. Filling
-    # it in with the raw query text would make it impossible for the agent to turn a scorer
-    # off -- it would ask for dense-only retrieval and get BM25 over the raw prompt anyway. The all-empty case is caught below.
+    # An empty query turns that scorer off; it is not filled with the raw query.
     bm25_query = _coerce_query(raw.get("bm25_query"))
     dense_query = _coerce_query(raw.get("dense_query"))
 
@@ -301,11 +254,7 @@ def validate_spec(
         filter=filter_expr,
         rationale=str(rationale).strip(),
     )
-    # An all-empty spec is a valid answer, not a broken one: it says the query gives no reason
-    # to prefer one row over another, so the caller should sample uniformly. It is deliberately
-    # NOT repaired into the raw-query default -- doing that would mean the agent can never
-    # decline to target, and the pressure to always return *something* is exactly what
-    # manufactures spurious keyphrases on a "for each row, extract X" query.
+    # An all-empty spec means sample uniformly.
     return spec, warnings
 
 
@@ -320,20 +269,7 @@ def validate_plan(
     has_images: bool = False,
     text_columns: Sequence[str] | None = None,
 ) -> tuple[list[Stratum], list[str]]:
-    """Turn one raw LLM payload into a stratified sampling plan. Never raises.
-
-    Accepts either shape:
-
-      {"strata": [{...spec..., "m": 6, "label": "..."}, ...]}   stratified
-      {...spec...}                                              one stratum, m = sample_size
-
-    The single-spec shape is not just backward compatibility -- it is the right answer whenever
-    a query has one idea, and demanding a one-element list would be noise.
-
-    Every stratum is validated by `validate_spec`, so each is independently repairable, and a
-    stratum that ends up scoring nothing is dropped rather than silently contributing its
-    allocation to an arbitrary slice of the pool.
-    """
+    """Turn an LLM payload (one spec or {"strata": [...]}) into validated strata."""
     warnings: list[str] = []
     entries: list[dict]
     if isinstance(raw, dict) and isinstance(raw.get("strata"), list) and raw["strata"]:
@@ -377,8 +313,7 @@ def validate_plan(
         wanted.append(max(0, m))
         labels.append(label)
 
-    # A stratum with no live scorer would hand its allocation to an arbitrary slice, so drop it
-    # and let the rest absorb the rows. If that empties the plan, the caller samples uniformly.
+    # Drop strata with no live scorer; the rest absorb their rows.
     keep = [i for i, sp in enumerate(specs) if sp.scored_components()]
     if len(keep) != len(specs) and keep:
         dropped = [i + 1 for i in range(len(specs)) if i not in keep]
@@ -387,8 +322,7 @@ def validate_plan(
             "their rows given to the remaining strata"
         )
     if not keep:
-        # Either a deliberate "nothing to target here" or every stratum was unusable. Both mean
-        # the same thing downstream: there is no ranking, so sample uniformly.
+        # No ranking (nothing to target, or every stratum unusable): sample uniformly.
         return [], warnings
 
     specs = [specs[i] for i in keep]

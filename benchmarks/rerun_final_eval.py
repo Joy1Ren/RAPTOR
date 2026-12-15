@@ -1,10 +1,4 @@
-"""Top up an opt run's final evaluation: re-run its selected plan (final_answer/Q{qid}.json) on the
-full dataset until it has NUM_FINAL_EVAL_RUNS runs, without redoing the search. New runs are saved
-as the search saves its own (raw_results/Q{qid}_{opt_run}_{k}.csv, metrics/final_eval.json);
-existing runs are kept.
-
-    python -m benchmarks.rerun_final_eval
-"""
+"""Re-run an opt run's chosen plan on the full dataset until it has NUM_FINAL_EVAL_RUNS runs."""
 from __future__ import annotations
 
 import json
@@ -58,8 +52,7 @@ def top_up(benchmark: dict, repo_root, query_id: int, opt_run: int) -> None:
     print(f"\n=== Q{query_id} run {opt_run}: plan {plan_name!r}, has runs {sorted(done)}, "
           f"running {todo} ===", flush=True)
 
-    # SemBench's dataset folder holds only the current query's CSV (and images, if it reads them),
-    # as during the search; a no-op for a benchmark without a `_shared` folder.
+    # Expose only the current query's data, as during the search.
     expose_query_data(use_case_config, context)
     evaluator = _load_adapter(benchmark["quality_adapter"])(
         query_id=query_id, use_case=USE_CASE, scale_factor=SCALE_FACTOR,

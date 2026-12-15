@@ -1,13 +1,4 @@
-"""Resolve the external benchmark checkouts this repo reads from, used in place so their
-evaluators stay the source of truth. A benchmark declares its checkout in benchmark.yaml:
-
-    external_repo:
-      env_var: SEMBENCH_ROOT     # optional override of the default location
-      default: ../SemBench       # relative to this repository's root (a sibling checkout)
-      python_path: src           # subdir to put on sys.path ('.' for the repo root)
-
-Checkouts are read-only: everything this repo writes goes under ``results/``.
-"""
+"""Locate the external benchmark checkouts (e.g. SemBench) that benchmark.yaml declares."""
 
 from __future__ import annotations
 
@@ -45,10 +36,7 @@ def add_repo_to_syspath(root: Path, python_path: str = ".") -> Path:
 
 
 def activate(config: dict[str, Any] | None) -> Path | None:
-    """Resolve a benchmark's external checkout and make its modules importable.
-
-    Returns the repo root (not the sys.path entry) so callers can build paths from it.
-    """
+    """Resolve a benchmark's external checkout, make its modules importable, and return its root."""
     root = resolve_repo(config)
     if root is None:
         return None

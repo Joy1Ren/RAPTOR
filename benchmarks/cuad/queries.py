@@ -1,14 +1,3 @@
-"""What queries 2-8 ask, and how their ground truth is read out of cuad_gt.csv. Query 1 (all 41
-categories at once) is not here: scoring.py grades it against master_clauses.csv's rows.
-
-Each query returns the contracts that satisfy a condition and is scored by F1 over that set. A
-query with `evidence` also asks why, and counts a returned contract as found only if its reason
-matches the text CUAD highlighted for that category. A contract whose ground truth for a category
-the query reads is not gradable (cuad_gt.csv's `unusable`) is left out of both the gold set and the
-plan's, rather than counting as a miss.
-
-The ids are benchmark.yaml's task_prompts keys.
-"""
 from __future__ import annotations
 
 import json
@@ -41,9 +30,8 @@ def _has_clause(row: pd.Series, category: str) -> bool:
 
 
 def _has_expiration(row: pd.Series) -> bool:
-    """Whether the contract says anything about the end of its initial term -- a date, a term
-    length, "perpetual", or a term that ends on an event with no stated length: a non-empty
-    Expiration Date answer, the same rule an Expiration Date extraction is scored by."""
+    """Whether the contract says anything about the end of its initial term: a non-empty Expiration
+    Date answer."""
     return bool(answer(row, "Expiration Date"))
 
 
@@ -99,8 +87,8 @@ QUERIES = [
                lambda r: any((_days(i) or 0) >= 90
                              for i in answer(r, "Notice Period to Terminate Renewal")))),
 
-    # The expiration date, asked only of the contracts that also carry another clause, and graded
-    # on the quoted expiration sentence rather than on a parsed answer.
+    # The expiration date, asked only of contracts with another clause; graded on the quoted
+    # sentence.
     _identify(7, "cuad_expiration_with_volume_restriction",
               "the expiration date of contracts that also restrict volume",
               ("states its expiration terms", "Expiration Date", _has_expiration),

@@ -1,14 +1,5 @@
-"""Build the 140 contracts every CUAD query runs on, and the idx -> name map they are keyed by.
-
-  ground_truth/idx_to_name.json   idx -> source filename for all 510 CUAD contracts
-  dataset/cuad_clean_140.csv      document, idx -- the 140 contracts the queries run on
-
-A plan never sees a contract's real filename (e.g. "...ContentLicenseAgreement.txt"): query 1 asks
-for "Document Name", and a filename in an input column would let a plan copy it instead of reading
-the title from the text. Each contract gets a small integer idx instead, and the map re-attaches
-the name at eval time (quality_evaluator.normalize_eval_df). It lives under ground_truth/ since
-that directory is eval-only and never fed to a plan.
-"""
+"""Build the 140-contract dataset and the idx -> filename map. Plans see only the idx, so they
+cannot copy the filename."""
 from __future__ import annotations
 
 import argparse
@@ -37,12 +28,6 @@ def _source_names(source_json: Path) -> list[str]:
 
 
 def build_name_to_idx(source_json: Path) -> dict[str, int]:
-    """Assign every one of CUAD's 510 contracts a small sequential idx, keyed by its real "name"
-    (source filename).
-
-    MOAR's 140 come first, sorted. The rest of CUADv1 follows, sorted, so adding them never
-    renumbered a document already in use (or in the embedding cache keyed by idx).
-    """
     names = sorted(set(_source_names(source_json)))
     titles = [f"{doc['title']}.txt" for doc in json.loads(CUAD_JSON.read_text())["data"]]
     names += sorted(set(titles) - set(names))

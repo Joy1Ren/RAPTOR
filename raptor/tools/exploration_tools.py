@@ -54,9 +54,8 @@ explore_schema("Reviews.csv")
 class ExploreSampleTool(Tool):
     name = "explore_sample"
 
-    # Free-text columns (contracts, reviews, articles) can hold tens of thousands of characters per
-    # cell, so a raw `to_string` dump would flood the agent's context with a single row. Cap both the
-    # per-cell width and the whole block; `explore_data` is the way to get untruncated values.
+    # Cap cell width and block size so long free text cannot flood the context; explore_data gives
+    # full values.
     MAX_CELL_CHARS = 300
     MAX_OUTPUT_CHARS = 4000
 

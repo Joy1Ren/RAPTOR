@@ -1,8 +1,3 @@
-"""Tunables and defaults for the data sampler.
-
-Following the codebase convention, policy constants live as module-level names rather than in
-a shared config file (see `benchmarks/run_opt.py`'s MODEL/MAX_STEPS block).
-"""
 from __future__ import annotations
 
 # Base seed for the sampler's random draws (random mode, filter top-ups).
@@ -34,20 +29,17 @@ __all__ = [
     "RESULTS_SCHEMA_VERSION",
 ]
 
-# Pseudo-column naming the image modality. The agent may name it in `dense_columns` alongside
-# real columns; it is never a real DataFrame column.
+# Pseudo-column for the image modality in `dense_columns`; never a real column.
 IMAGE_FIELD = "__image__"
 
-# Embedding is network-bound, so concurrency here is close to a linear speedup. Recorded
-# with every run: a latency figure means nothing without the worker count behind it.
+# Embedding is network-bound, so workers scale nearly linearly; recorded with every run.
 DEFAULT_EMBED_WORKERS = 10
 
 MODES = ("baseline", "one-shot", "random")
 
 DEFAULT_ALPHA = 0.5
 
-# Beyond a handful, keyphrases stop being a precision signal and turn `sparse` into a raw
-# keyword count.
+# Beyond a handful, keyphrases turn `sparse` into a raw keyword count.
 MAX_KEYPHRASES = 12
 
 # The schema preview shown when asking for the spec.

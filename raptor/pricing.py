@@ -1,8 +1,4 @@
-"""Dollar cost of a call, computed as tokens x litellm's price table.
-
-Cost never comes from the provider's own report (e.g. OpenRouter's `usage.cost`), so it is the
-same whichever provider or API key serves the call.
-"""
+"""Dollar cost of an LLM call from token counts and litellm's price table."""
 from __future__ import annotations
 
 import re
@@ -45,9 +41,8 @@ litellm.register_model({
 
 
 def _price_key(model: str) -> str:
-    # An OpenRouter id maps to the row of its provider's own API: "openai/gpt-6-luna" ->
-    # "gpt-6-luna", "google/gemini-3.8-flash" -> "gemini/gemini-3.8-flash",
-    # "anthropic/claude-haiku-5.5" -> "claude-haiku-5-5".
+    # An OpenRouter id maps to its provider's own row ("google/gemini-3.8-flash" ->
+    # "gemini/gemini-3.8-flash").
     model = model.removeprefix("openrouter/")
     provider, _, name = model.partition("/")
     provider_row = {
@@ -60,8 +55,7 @@ def _price_key(model: str) -> str:
     raise KeyError(f"No price for model {model!r} in litellm's table; add it to pricing.py")
 
 
-# A long-prompt tier's input rate, e.g. "input_cost_per_token_above_272k_tokens"; the variants with
-# a suffix (_batches, _priority, _flex) are other service levels and never apply here.
+# A long-prompt tier's input rate key; suffixed variants (_batches, _priority, _flex) never apply.
 _TIER_KEY = re.compile(r"input_cost_per_token_above_(\d+)k_tokens")
 
 
@@ -92,12 +86,8 @@ def long_prompt_tier(model: str) -> tuple[int, tuple[float, float], tuple[float,
 
 
 def token_cost(model: str, prompt_tokens: int, completion_tokens: int = 0, cached_tokens: int = 0) -> float:
-    """`prompt_tokens` includes `cached_tokens`, as in OpenAI-style usage.
-
-    Long-prompt rates come from litellm's row (gpt-6 above 272k prompt tokens, claude-haiku-5-5
-    above 100k) but are applied here: litellm.cost_per_token applies the first and ignores the
-    second. Every LLM cost goes through this function -- the agent's and the plan operators' (via
-    physical_pipeline/models.py) -- so all are priced alike."""
+    """Cost of one call, including the long-prompt rates litellm skips. `prompt_tokens` includes
+    `cached_tokens`."""
     row = litellm.model_cost[_price_key(model)]
     if "input_cost_per_token" not in row:
         input_cost, output_cost = litellm.cost_per_token(

@@ -1,15 +1,5 @@
-"""RAPTOR: an LLM agent that optimizes semantic query plans by executing candidate plans on a data
-subset and measuring their cost, latency and quality.
-
-    import raptor
-    raptor.RAPTOR               the optimization agent
-    raptor.PhysicalPipeline     plans built from palimpzest's physical operators
-    raptor.DataSampler          builds the optimization subset plans are scored on
-    raptor.OracleLabel          labels that subset when there is no ground truth
-
-Submodules and the names below load on first use, so a light module such as `raptor.routing` or
-`raptor.subsets` imports without palimpzest.
-"""
+"""RAPTOR: an LLM agent that optimizes semantic query plans by running candidates on a data
+subset."""
 from __future__ import annotations
 
 import importlib
