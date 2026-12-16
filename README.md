@@ -1,9 +1,7 @@
 # RAPTOR
 
 ## Overview
-% RAPTOR is an agent-driven optimization framework that searches for the best high-quality, low-cost plan. RATPOR iteratively makes tool calls to explore the underlying dataset, write new plans, analyze current plan performance over an optimization subset, and reason over its search trajectory to identify the next high-potential search step.
-
-RATPOR can effectively identify high performing plans while incurring low optimization overhead.
+RAPTOR is an agent-driven optimization framework that searches for the best high-quality, low-cost plan. RATPOR iteratively makes tool calls to explore the underlying dataset, write new plans, analyze current plan performance over an optimization subset, and reason over its search trajectory to identify the next high-potential search step. RATPOR can effectively identify high performing plans while incurring low optimization overhead.
 
 <!-- diagram -->
 
@@ -75,4 +73,4 @@ paths), a `quality_evaluator.py` (how a plan's output is scored), and your datas
 ## Papers
 
 <!-- TODO -->
-Experimental results can be found in this Google Drive folder:
+Experimental results can be found in this Google Drive folder: https://drive.google.com/drive/folders/1s3ILh2eFhORKjDoxKvZyFBVJRyE0NxaC?usp=sharing
